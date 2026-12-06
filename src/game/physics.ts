@@ -205,6 +205,7 @@ export function createEmptyShotRecord(): ShotRecord {
   return {
     firstContactBallId: null,
     pocketedBallIds: [],
+    pocketedDetails: [],
     railContactsAfterFirstHit: 0,
     cueRailContacts: 0,
     totalRailContacts: 0,
@@ -411,6 +412,7 @@ export function stepPhysics(
               shotRecord.cueScratched = true;
             } else {
               shotRecord.pocketedBallIds.push(b.id);
+              shotRecord.pocketedDetails.push({ ballId: b.id, pocketId: p.id });
             }
           }
           if (events) {

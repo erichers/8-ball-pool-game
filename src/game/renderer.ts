@@ -62,6 +62,10 @@ export interface RenderState {
   /** True during break shot before striking so player knows cue can drag anywhere behind kitchen */
   canRepositionBreakCue?: boolean;
   isDraggingBreakCue?: boolean;
+  /** True when active human player is on the 8-ball and needs to tap a pocket */
+  needsEightPocketCall?: boolean;
+  /** Currently called 8-ball pocket ID (tl, tm, tr, bl, bm, br) */
+  calledEightPocketId?: string | null;
   /** Subtle title-screen cursor shimmer */
   ambientLightOffset?: Vec2;
   /** Micro camera trauma shake on hard breaks */
@@ -491,6 +495,11 @@ export class PoolRenderer {
       this.drawBallInHandGuide(ctx, state);
     }
 
+    // 8-ball pocket calling targets & called-pocket badge
+    if (state.needsEightPocketCall || state.calledEightPocketId) {
+      this.drawEightPocketCallGuides(ctx, state, isPortrait);
+    }
+
     // Trajectory guide system (rendered cleanly under balls)
     if (state.showTrajectory && state.trajectory && !state.ballInHand) {
       this.drawTrajectory(ctx, state.trajectory, state.spin, state.balls);
@@ -583,6 +592,86 @@ export class PoolRenderer {
     ctx.restore();
   }
 
+  /** Render interactive 8-ball pocket calling markers & active called-pocket copper badge */
+  private drawEightPocketCallGuides(
+    ctx: CanvasRenderingContext2D,
+    state: RenderState,
+    isPortrait: boolean
+  ): void {
+    ctx.save();
+    for (const p of POCKETS) {
+      const isCalled = state.calledEightPocketId === p.id;
+      const showPrompt = state.needsEightPocketCall && !isCalled;
+      if (!isCalled && !showPrompt) continue;
+
+      // Keep marker comfortably inside pocket mouth / cushion rim
+      const mx = Math.max(8, Math.min(TABLE_WIDTH - 8, p.x));
+      const my = Math.max(8, Math.min(TABLE_HEIGHT - 8, p.y));
+      const ringR = p.isCorner ? 27 : 25;
+
+      if (isCalled) {
+        // Bold glowing copper collar + solid called-pocket "8" badge
+        ctx.beginPath();
+        ctx.arc(mx, my, ringR + 5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(201, 106, 66, 0.24)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(mx, my, ringR + 2, 0, Math.PI * 2);
+        ctx.strokeStyle = '#dd7f56';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Crisp upright "8" badge centered on called pocket
+        ctx.save();
+        ctx.translate(mx, my);
+        if (isPortrait) ctx.rotate(Math.PI / 2);
+        ctx.beginPath();
+        ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#c96a42';
+        ctx.fill();
+        ctx.strokeStyle = '#faf9f5';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#faf9f5';
+        ctx.font = '700 12px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('8', 0, 0.5);
+        ctx.restore();
+      } else if (showPrompt) {
+        // Inviting dashed copper target ring + subtle upright "8" inside each callable pocket
+        ctx.beginPath();
+        ctx.arc(mx, my, ringR + 3, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(201, 106, 66, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(221, 127, 86, 0.88)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.save();
+        ctx.translate(mx, my);
+        if (isPortrait) ctx.rotate(Math.PI / 2);
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(15, 24, 38, 0.9)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(221, 127, 86, 0.78)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = '#faf9f5';
+        ctx.font = '600 10.5px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('8', 0, 0.5);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
   private drawTrajectory(
     ctx: CanvasRenderingContext2D,
     traj: TrajectoryPreview,
@@ -607,40 +696,55 @@ export class PoolRenderer {
       ctx.setLineDash([]);
     }
 
-    // 2. Post-impact cue ball path (follow curve, draw pullback, or English rail bank!)
+    // 2. Post-impact cue ball path (follow curve, draw pullback, or full-physics multi-rail hint!)
     if (traj.cuePostPath.length >= 2) {
       ctx.beginPath();
       ctx.moveTo(traj.cuePostPath[0].x, traj.cuePostPath[0].y);
       for (let i = 1; i < traj.cuePostPath.length; i++) {
         ctx.lineTo(traj.cuePostPath[i].x, traj.cuePostPath[i].y);
       }
-      // Subtle cool sky tint distinguishes cue deflection/spin path from object ball path
+      // Cool sky tint distinguishes cue deflection/spin/hint path from object ball path
       const hasSpin = Math.hypot(spin.x, spin.y) > 0.1;
-      ctx.strokeStyle = hasSpin
-        ? 'rgba(147, 197, 253, 0.82)'
-        : 'rgba(201, 196, 184, 0.55)';
-      ctx.lineWidth = hasSpin ? 2 : 1.6;
-      ctx.setLineDash([4, 5]);
+      const isExtended = !!traj.isExtendedHint;
+      ctx.strokeStyle = isExtended
+        ? 'rgba(125, 211, 252, 0.9)'
+        : hasSpin
+          ? 'rgba(147, 197, 253, 0.82)'
+          : 'rgba(201, 196, 184, 0.55)';
+      ctx.lineWidth = isExtended ? 2.2 : hasSpin ? 2 : 1.6;
+      ctx.setLineDash(isExtended ? [6, 4] : [4, 5]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Small directional arrow tip at end of post cue path
-      const last = traj.cuePostPath[traj.cuePostPath.length - 1];
-      const prev = traj.cuePostPath[traj.cuePostPath.length - 2];
-      const ang = Math.atan2(last.y - prev.y, last.x - prev.x);
-      if (Math.hypot(last.x - prev.x, last.y - prev.y) > 2) {
-        this.drawArrowHead(
-          ctx,
-          last.x,
-          last.y,
-          ang,
-          6.5,
-          hasSpin ? 'rgba(147, 197, 253, 0.9)' : 'rgba(201, 196, 184, 0.7)'
-        );
+      // Small directional arrow tip at end of post cue path (or final rest ring when Hint is active)
+      if (isExtended && traj.cueRestPos) {
+        ctx.beginPath();
+        ctx.arc(traj.cueRestPos.x, traj.cueRestPos.y, BALL_RADIUS * 0.88, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.92)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        const last = traj.cuePostPath[traj.cuePostPath.length - 1];
+        const prev = traj.cuePostPath[traj.cuePostPath.length - 2];
+        const ang = Math.atan2(last.y - prev.y, last.x - prev.x);
+        if (Math.hypot(last.x - prev.x, last.y - prev.y) > 2) {
+          this.drawArrowHead(
+            ctx,
+            last.x,
+            last.y,
+            ang,
+            6.5,
+            hasSpin ? 'rgba(147, 197, 253, 0.9)' : 'rgba(201, 196, 184, 0.7)'
+          );
+        }
       }
     }
 
-    // 3. Object ball path + predicted bank shot
+    // 3. Object ball path + predicted bank shot(s)
     if (traj.objectPath.length >= 2) {
       const bankIdx = traj.objectBankPoint
         ? traj.objectPath.findIndex(
@@ -657,43 +761,60 @@ export class PoolRenderer {
         ctx.lineTo(traj.objectPath[i].x, traj.objectPath[i].y);
       }
       ctx.strokeStyle = traj.isLegalTarget
-        ? 'rgba(221, 127, 86, 0.92)'
+        ? 'rgba(221, 127, 86, 0.94)'
         : 'rgba(239, 68, 68, 0.6)';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = traj.isExtendedHint ? 2.6 : 2.4;
       ctx.stroke();
 
-      // Predicted bank rebound segment (distinct crisp dashed warm gold)
+      // Predicted bank rebound segment(s) (distinct crisp dashed warm gold)
       if (bankIdx > 0 && bankIdx < traj.objectPath.length - 1) {
         ctx.beginPath();
         ctx.moveTo(traj.objectPath[bankIdx].x, traj.objectPath[bankIdx].y);
         for (let i = bankIdx + 1; i < traj.objectPath.length; i++) {
           ctx.lineTo(traj.objectPath[i].x, traj.objectPath[i].y);
         }
-        ctx.strokeStyle = 'rgba(245, 179, 114, 0.88)';
-        ctx.lineWidth = 2.1;
+        ctx.strokeStyle = 'rgba(245, 179, 114, 0.92)';
+        ctx.lineWidth = traj.isExtendedHint ? 2.3 : 2.1;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Diamond bank contact indicator on cushion
-        const bp = traj.objectBankPoint!;
-        ctx.save();
-        ctx.translate(bp.x, bp.y);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillStyle = '#f5b372';
-        ctx.fillRect(-4, -4, 8, 8);
-        ctx.restore();
+        // Diamond bank contact indicator(s) on cushion
+        const bankPts =
+          traj.objectBankPoints && traj.objectBankPoints.length > 0
+            ? traj.objectBankPoints
+            : traj.objectBankPoint
+              ? [traj.objectBankPoint]
+              : [];
+        for (const bp of bankPts) {
+          ctx.save();
+          ctx.translate(bp.x, bp.y);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#f5b372';
+          ctx.fillRect(-4, -4, 8, 8);
+          ctx.restore();
+        }
       }
 
-      // Arrowhead or pocket target indicator at end of object path
+      // Arrowhead, pocket target ring, or extended-hint resting ring at end of object path
       const endPt = traj.objectPath[traj.objectPath.length - 1];
       const prevPt = traj.objectPath[traj.objectPath.length - 2];
       if (traj.objectWillPocket && traj.isLegalTarget) {
         ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
+        ctx.arc(endPt.x, endPt.y, 14, 0, Math.PI * 2);
         ctx.strokeStyle = '#dd7f56';
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
+      } else if (traj.isExtendedHint && traj.objectRestPos) {
+        ctx.beginPath();
+        ctx.arc(traj.objectRestPos.x, traj.objectRestPos.y, BALL_RADIUS * 0.88, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(245, 179, 114, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(245, 179, 114, 0.92)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
       } else if (Math.hypot(endPt.x - prevPt.x, endPt.y - prevPt.y) > 2) {
         const ang = Math.atan2(endPt.y - prevPt.y, endPt.x - prevPt.x);
         this.drawArrowHead(ctx, endPt.x, endPt.y, ang, 7.5, '#dd7f56');
@@ -733,17 +854,42 @@ export class PoolRenderer {
       }
     }
 
-    // Subtle highlight ring around legal target ball being aimed at
+    // Subtle highlight ring + exact impact contact-point reticle on target ball rim
     if (traj.targetBallId !== null) {
       const target = balls.find((b) => b.id === traj.targetBallId && !b.pocketed);
       if (target) {
         ctx.beginPath();
         ctx.arc(target.x, target.y, BALL_RADIUS + 4, 0, Math.PI * 2);
         ctx.strokeStyle = traj.isLegalTarget
-          ? 'rgba(221, 127, 86, 0.7)'
-          : 'rgba(239, 68, 68, 0.8)';
+          ? 'rgba(221, 127, 86, 0.72)'
+          : 'rgba(239, 68, 68, 0.82)';
         ctx.lineWidth = 1.6;
         ctx.stroke();
+
+        // Exact contact axis & rim impact point between ghost ball and target ball
+        if (traj.ghostPos) {
+          const contactX = (traj.ghostPos.x + target.x) * 0.5;
+          const contactY = (traj.ghostPos.y + target.y) * 0.5;
+
+          ctx.beginPath();
+          ctx.moveTo(traj.ghostPos.x, traj.ghostPos.y);
+          ctx.lineTo(target.x, target.y);
+          ctx.strokeStyle = traj.isLegalTarget
+            ? 'rgba(250, 249, 245, 0.48)'
+            : 'rgba(239, 68, 68, 0.55)';
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          // Exact point-of-contact dot on target ball surface
+          ctx.beginPath();
+          ctx.arc(contactX, contactY, 3.1, 0, Math.PI * 2);
+          ctx.fillStyle = traj.isLegalTarget ? '#dd7f56' : '#ef4444';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(contactX, contactY, 1.3, 0, Math.PI * 2);
+          ctx.fillStyle = '#faf9f5';
+          ctx.fill();
+        }
       }
     }
 

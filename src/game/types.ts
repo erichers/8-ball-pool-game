@@ -87,6 +87,7 @@ export interface PhysicsEvent {
 export interface ShotRecord {
   firstContactBallId: number | null;
   pocketedBallIds: number[];
+  pocketedDetails: Array<{ ballId: number; pocketId: string }>;
   railContactsAfterFirstHit: number;
   cueRailContacts: number;
   totalRailContacts: number;
@@ -103,6 +104,7 @@ export interface PlayerState {
   fouls: number;
   currentStreak: number;
   bestStreak: number;
+  hintsRemaining: number;
 }
 
 export interface MatchState {
@@ -113,6 +115,8 @@ export interface MatchState {
   isBreakShot: boolean;
   phase: TurnPhase;
   ballInHandBehindLine: boolean;
+  calledEightPocketId: string | null;
+  hintActiveForShot: boolean;
   winner: 0 | 1 | null;
   winReason: string | null;
   lastCallout: string | null;
@@ -139,10 +143,18 @@ export interface TrajectoryPreview {
   objectPath: TrajectoryPoint[];
   /** Rail impact point on object ball bank shot, if any */
   objectBankPoint: Vec2 | null;
+  /** All rail impact points on object ball when full-path hint is active */
+  objectBankPoints?: Vec2[];
   /** Whether object ball is predicted to pocket */
   objectWillPocket: boolean;
   /** Cue ball post-collision path (shows follow curve, stun, draw pullback, or rail English rebound!) */
   cuePostPath: TrajectoryPoint[];
+  /** Final resting position of cue ball when full-path hint is active */
+  cueRestPos?: Vec2 | null;
+  /** Final resting position of object ball when full-path hint is active */
+  objectRestPos?: Vec2 | null;
+  /** True when computed with full-physics extended Hint mode */
+  isExtendedHint?: boolean;
   /** Initial launch angle including subtle squirt */
   effectiveAngle: number;
 }

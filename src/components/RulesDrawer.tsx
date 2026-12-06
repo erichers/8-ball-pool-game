@@ -17,18 +17,18 @@ const RULES_SECTIONS = [
   },
   {
     num: '03.',
-    title: 'Legal Shots & Fouls',
-    body: 'You must strike one of your own group balls first, then either pocket a ball or drive any ball to a cushion. Scratches, wrong-group hits, or missing a rail concede Ball-in-Hand (behind the kitchen on a break scratch; anywhere on table otherwise).',
+    title: 'Scratches & Fouls',
+    body: 'Strike your own group first, then pocket a ball or drive any ball to a cushion. Scratches, wrong-group hits, or missing a rail award Ball-in-Hand (behind the kitchen on a break scratch; anywhere on table otherwise). Scratching while shooting at the 8-ball without sinking it awards Ball-in-Hand — not an automatic loss.',
   },
   {
     num: '04.',
-    title: 'Winning on the 8-Ball',
-    body: 'After clearing all seven balls of your group, legally pocket the 8-ball to win. Pocketing the 8-ball early or committing a foul while pocketing the 8-ball forfeits the rack.',
+    title: 'Calling the 8-Ball Pocket',
+    body: 'Once all seven balls of your group are cleared, tap any of the six pockets on the table to call your 8-ball pocket before shooting. Sinking the 8-ball cleanly in your called pocket wins; sinking it early, into an uncalled pocket, or scratching as it drops forfeits the rack.',
   },
   {
     num: '05.',
-    title: 'Spin, Trajectory & Controls',
-    body: 'Drag anywhere on the felt to aim, slide the power bar to set stroke strength, and tap the cue ball control to apply Follow, Draw, or Left/Right English. Live vectors preview swerve, post-impact cue travel, and bank rebounds.',
+    title: 'Precision Aim, Spin & Hints',
+    body: 'Drag slowly on the felt or slide the right-edge Vernier dial for micro-degree cut accuracy, and tap the cue ball control for Follow, Draw, or English. Each player has 2 Full-Path Hints per game to reveal the complete multi-rail physics travel of both balls.',
   },
 ];
 

@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FineAimWheel } from './components/FineAimWheel';
 import { BottomControlDock, TopHud } from './components/HudBar';
 import { RulesDrawer } from './components/RulesDrawer';
 import { GameOverModal, PauseModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { planAICuePlacement, planAIShot } from './game/ai';
-import { BALL_RADIUS, HEAD_STRING_X, TABLE_CENTER_Y, TABLE_HEIGHT, TABLE_WIDTH } from './game/constants';
+import { computeAdaptiveDragAimDelta, computeVernierWheelDelta, shortestAngleDiff } from './game/aiming';
+import { BALL_RADIUS, HEAD_STRING_X, POCKETS, TABLE_CENTER_Y, TABLE_HEIGHT, TABLE_WIDTH } from './game/constants';
 import {
   areBallsMoving,
   cloneBalls,
@@ -16,7 +18,12 @@ import {
   strikeCueBall,
 } from './game/physics';
 import { PoolRenderer } from './game/renderer';
-import { createInitialMatchState, evaluateShot } from './game/rules';
+import {
+  createInitialMatchState,
+  evaluateShot,
+  getPocketShortLabel,
+  isActivePlayerOnEightBall,
+} from './game/rules';
 import { soundEngine } from './game/sound';
 import { computeTrajectoryPreview } from './game/trajectory';
 import { computeTableTransform, screenToTable, type TableTransform } from './game/viewport';
@@ -59,12 +66,6 @@ interface AITurnState {
   fired: boolean;
 }
 
-function shortestAngleDiff(from: number, to: number): number {
-  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return diff;
-}
-
 function getInitialAutoStart(): boolean {
   if (typeof window === 'undefined') return false;
   return new URLSearchParams(window.location.search).get('autostart') === '1';
@@ -77,12 +78,60 @@ function getInitialModeFromUrl(): GameMode {
   return 'ai';
 }
 
+function getInitialScenarioFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  return new URLSearchParams(window.location.search).get('scenario');
+}
+
+function buildEightBallScenario(mode: GameMode, difficulty: AIDifficulty): {
+  balls: Ball[];
+  match: MatchState;
+  aimAngle: number;
+} {
+  const balls = createRack();
+  // Pocket all solids (1-7) and most stripes so Player 1 is legally on the 8-ball
+  for (const b of balls) {
+    if (b.id === 0) {
+      b.x = 420;
+      b.y = 260;
+    } else if (b.id === 8) {
+      b.x = 710;
+      b.y = 195;
+    } else if (b.id === 10) {
+      b.x = 640;
+      b.y = 390;
+    } else if (b.id === 14) {
+      b.x = 290;
+      b.y = 140;
+    } else {
+      b.pocketed = true;
+      b.pocketAnim = 1;
+    }
+  }
+  const match = createInitialMatchState(mode === 'solo' ? 'local' : mode, difficulty);
+  match.isBreakShot = false;
+  match.ballInHandBehindLine = false;
+  match.players[0].group = 'solid';
+  match.players[1].group = 'stripe';
+  match.players[0].ballsPocketed = 7;
+  match.lastCallout = 'Player 1 on 8-ball · Call a pocket';
+  const cue = balls.find((b) => b.id === 0)!;
+  const eight = balls.find((b) => b.id === 8)!;
+  const aimAngle = Math.atan2(eight.y - cue.y, eight.x - cue.x);
+  return { balls, match, aimAngle };
+}
+
 export default function App() {
   const autoStart = getInitialAutoStart();
   const initialMode = getInitialModeFromUrl();
+  const initialScenario = getInitialScenarioFromUrl();
+  const initialEightSetup =
+    initialScenario === 'eightball' ? buildEightBallScenario(initialMode, 'club') : null;
 
   const [screenState, setScreenState] = useState<AppScreenState>(autoStart ? 'playing' : 'title');
-  const [selectedMode, setSelectedMode] = useState<GameMode>(initialMode);
+  const [selectedMode, setSelectedMode] = useState<GameMode>(
+    initialEightSetup ? initialEightSetup.match.mode : initialMode
+  );
   const [selectedDifficulty, setSelectedDifficulty] = useState<AIDifficulty>('club');
   const [clothTheme, setClothTheme] = useState<ClothThemeId>('ulric-navy');
   const [guideLevel, setGuideLevel] = useState<AimGuideLevel>('full');
@@ -93,12 +142,16 @@ export default function App() {
 
   // Discrete HUD snapshots (never updated at 60Hz)
   const [hudMatch, setHudMatch] = useState<MatchState>(() =>
-    createInitialMatchState(initialMode, 'club')
+    initialEightSetup ? initialEightSetup.match : createInitialMatchState(initialMode, 'club')
   );
-  const [hudBalls, setHudBalls] = useState<Ball[]>(() => createRack());
-  const [hudPower, setHudPower] = useState(0.84);
-  const [hudSpin, setHudSpin] = useState<SpinInput>({ x: 0, y: 0.15 });
-  const [hudAimAngle, setHudAimAngle] = useState(0);
+  const [hudBalls, setHudBalls] = useState<Ball[]>(() =>
+    initialEightSetup ? cloneBalls(initialEightSetup.balls) : createRack()
+  );
+  const [hudPower, setHudPower] = useState(initialEightSetup ? 0.62 : 0.84);
+  const [hudSpin, setHudSpin] = useState<SpinInput>(
+    initialEightSetup ? { x: 0, y: 0 } : { x: 0, y: 0.15 }
+  );
+  const [hudAimAngle, setHudAimAngle] = useState(initialEightSetup ? initialEightSetup.aimAngle : 0);
   const [hudTrajectory, setHudTrajectory] = useState<TrajectoryPreview | null>(null);
   const [undoCount, setUndoCount] = useState(0);
 
@@ -112,11 +165,13 @@ export default function App() {
     screenState: (autoStart ? 'playing' : 'title') as AppScreenState,
     clothTheme: 'ulric-navy' as ClothThemeId,
     guideLevel: 'full' as AimGuideLevel,
-    balls: createRack(),
-    match: createInitialMatchState(initialMode, 'club'),
-    aimAngle: 0,
-    power: 0.84,
-    spin: { x: 0, y: 0.15 } as SpinInput,
+    balls: initialEightSetup ? cloneBalls(initialEightSetup.balls) : createRack(),
+    match: initialEightSetup
+      ? initialEightSetup.match
+      : createInitialMatchState(initialMode, 'club'),
+    aimAngle: initialEightSetup ? initialEightSetup.aimAngle : 0,
+    power: initialEightSetup ? 0.62 : 0.84,
+    spin: (initialEightSetup ? { x: 0, y: 0 } : { x: 0, y: 0.15 }) as SpinInput,
     trajectory: null as TrajectoryPreview | null,
     trajectoryDirty: true,
     needsRender: true,
@@ -144,7 +199,12 @@ export default function App() {
       fired: false,
     } as AITurnState,
     draggingAim: false,
+    dragStartPt: { x: 0, y: 0 } as Vec2,
+    lastDragPt: { x: 0, y: 0 } as Vec2,
+    lastDragTime: 0,
+    dragTotalDist: 0,
     draggingBreakCue: false,
+    aimKeyHoldTime: 0,
     ballInHandPos: { x: HEAD_STRING_X - 30, y: TABLE_CENTER_Y } as Vec2,
     ballInHandValid: true,
     ambientLightOffset: { x: 0, y: 0 } as Vec2,
@@ -194,7 +254,8 @@ export default function App() {
         s.aimAngle,
         s.power,
         s.spin,
-        s.guideLevel
+        s.guideLevel,
+        s.match.hintActiveForShot
       );
     } else {
       s.trajectory = null;
@@ -242,6 +303,22 @@ export default function App() {
       if (s.strikeAnim.active) return;
       if (s.match.phase !== 'aiming' && s.match.phase !== 'ai_thinking') return;
 
+      // Require a called pocket before human player fires when shooting on the 8-ball
+      if (
+        s.match.phase === 'aiming' &&
+        !s.match.players[s.match.activePlayer].isAI &&
+        isActivePlayerOnEightBall(s.balls, s.match) &&
+        s.match.calledEightPocketId === null
+      ) {
+        s.match = {
+          ...s.match,
+          lastCallout: 'Tap a pocket on the table to call your 8-ball shot',
+        };
+        s.needsRender = true;
+        syncHudNow();
+        return;
+      }
+
       soundEngine.unlock();
 
       // Save undo snapshot in Solo Practice mode
@@ -270,8 +347,33 @@ export default function App() {
         spin: { ...shotSpin },
       };
     },
-    []
+    [syncHudNow]
   );
+
+  const handleActivateHint = useCallback(() => {
+    const s = simRef.current;
+    if (s.screenState !== 'playing' || s.match.phase !== 'aiming' || s.strikeAnim.active) return;
+    const activePlayer = s.match.players[s.match.activePlayer];
+    if (activePlayer.isAI || s.match.hintActiveForShot || activePlayer.hintsRemaining <= 0) return;
+
+    soundEngine.unlock();
+    const updatedPlayers: [typeof s.match.players[0], typeof s.match.players[1]] = [
+      { ...s.match.players[0] },
+      { ...s.match.players[1] },
+    ];
+    updatedPlayers[s.match.activePlayer].hintsRemaining -= 1;
+
+    s.match = {
+      ...s.match,
+      players: updatedPlayers,
+      hintActiveForShot: true,
+      lastCallout: `Full-path physics hint active (${updatedPlayers[s.match.activePlayer].hintsRemaining} left)`,
+    };
+    s.trajectoryDirty = true;
+    s.needsRender = true;
+    recomputeTrajectoryIfNeeded();
+    syncHudNow();
+  }, [recomputeTrajectoryIfNeeded, syncHudNow]);
 
   const handleUndo = useCallback(() => {
     const s = simRef.current;
@@ -354,6 +456,30 @@ export default function App() {
       }
 
       if (s.match.phase === 'aiming' && !s.match.players[s.match.activePlayer].isAI && !s.strikeAnim.active) {
+        // When legally on the 8-ball, tapping any of the 6 pockets calls (or updates) your 8-ball pocket!
+        if (isActivePlayerOnEightBall(s.balls, s.match)) {
+          let nearestPocket: (typeof POCKETS)[number] | null = null;
+          let nearestDist = 56;
+          for (const p of POCKETS) {
+            const d = Math.hypot(pt.x - p.x, pt.y - p.y);
+            if (d < nearestDist) {
+              nearestDist = d;
+              nearestPocket = p;
+            }
+          }
+          if (nearestPocket) {
+            const label = getPocketShortLabel(nearestPocket.id, transformRef.current.isPortrait);
+            s.match = {
+              ...s.match,
+              calledEightPocketId: nearestPocket.id,
+              lastCallout: `8-Ball called · ${label}`,
+            };
+            s.needsRender = true;
+            syncHudNow();
+            return;
+          }
+        }
+
         const cue = s.balls.find((b) => b.id === 0);
         // On break shot, grabbing near the cue ball drags it anywhere behind the kitchen line!
         if (
@@ -380,13 +506,10 @@ export default function App() {
 
         e.currentTarget.setPointerCapture(e.pointerId);
         s.draggingAim = true;
-        if (cue && !cue.pocketed) {
-          s.aimAngle = Math.atan2(pt.y - cue.y, pt.x - cue.x);
-          s.trajectoryDirty = true;
-          s.needsRender = true;
-          recomputeTrajectoryIfNeeded();
-          syncHudNow();
-        }
+        s.dragStartPt = pt;
+        s.lastDragPt = pt;
+        s.lastDragTime = performance.now();
+        s.dragTotalDist = 0;
       }
     },
     [clientToTable, recomputeTrajectoryIfNeeded, syncHudNow]
@@ -440,16 +563,27 @@ export default function App() {
       if (s.draggingAim && s.match.phase === 'aiming' && !s.strikeAnim.active) {
         const cue = s.balls.find((b) => b.id === 0);
         if (cue && !cue.pocketed) {
-          const targetAngle = Math.atan2(pt.y - cue.y, pt.x - cue.x);
-          if (e.shiftKey) {
-            // Precision fine-aim mode while holding Shift
-            const diff = shortestAngleDiff(s.aimAngle, targetAngle);
-            s.aimAngle += diff * 0.2;
-          } else {
-            s.aimAngle = targetAngle;
+          const now = performance.now();
+          const dtSec = (now - s.lastDragTime) / 1000;
+          const stepDist = Math.hypot(pt.x - s.lastDragPt.x, pt.y - s.lastDragPt.y);
+          s.dragTotalDist += stepDist;
+
+          const delta = computeAdaptiveDragAimDelta({
+            cuePos: cue,
+            prevPt: s.lastDragPt,
+            nextPt: pt,
+            dtSec,
+            isLockedOnBall: s.trajectory?.hitType === 'ball',
+            isFineModifier: e.shiftKey,
+          });
+          s.lastDragPt = pt;
+          s.lastDragTime = now;
+
+          if (Math.abs(delta) > 1e-6) {
+            s.aimAngle += delta;
+            s.trajectoryDirty = true;
+            s.needsRender = true;
           }
-          s.trajectoryDirty = true;
-          s.needsRender = true;
         }
       }
     },
@@ -479,11 +613,50 @@ export default function App() {
         } catch {
           // Ignore if capture already released
         }
+
+        // Clean quick tap on a target spot/ball snaps aim straight toward that spot
+        if (s.dragTotalDist < 9 && s.match.phase === 'aiming' && !s.strikeAnim.active) {
+          const cue = s.balls.find((b) => b.id === 0);
+          if (cue && !cue.pocketed) {
+            const tapPt = clientToTable(e.clientX, e.clientY);
+            if (Math.hypot(tapPt.x - cue.x, tapPt.y - cue.y) > BALL_RADIUS * 1.4) {
+              s.aimAngle = Math.atan2(tapPt.y - cue.y, tapPt.x - cue.x);
+              s.trajectoryDirty = true;
+              s.needsRender = true;
+            }
+          }
+        }
+
         recomputeTrajectoryIfNeeded();
         syncHudNow();
       }
     },
-    [recomputeTrajectoryIfNeeded, syncHudNow]
+    [clientToTable, recomputeTrajectoryIfNeeded, syncHudNow]
+  );
+
+  const handleCanvasWheel = useCallback(
+    (e: React.WheelEvent<HTMLCanvasElement>) => {
+      const s = simRef.current;
+      if (
+        s.screenState !== 'playing' ||
+        s.match.phase !== 'aiming' ||
+        s.match.players[s.match.activePlayer].isAI ||
+        s.strikeAnim.active
+      ) {
+        return;
+      }
+      const clampedY = Math.max(-24, Math.min(24, e.deltaY * 0.18));
+      const delta = computeVernierWheelDelta(clampedY, e.shiftKey);
+      if (Math.abs(delta) > 1e-6) {
+        s.aimAngle += delta;
+        s.trajectoryDirty = true;
+        s.needsRender = true;
+        recomputeTrajectoryIfNeeded();
+        setHudAimAngle(s.aimAngle);
+        setHudTrajectory(s.trajectory);
+      }
+    },
+    [recomputeTrajectoryIfNeeded]
   );
 
   // Unified keyboard listener (Title handshake, fine aim, spin, power, shoot, pause, mute, guide)
@@ -619,18 +792,28 @@ export default function App() {
       const s = simRef.current;
 
       if (s.screenState === 'playing') {
-        // 1. Continuous held-key fine aim, power, and spin adjustments
+        // 1. Continuous held-key fine aim (progressive precision ramp), power, and spin adjustments
         const canAim = s.match.phase === 'aiming' && !s.match.players[s.match.activePlayer].isAI && !s.strikeAnim.active;
+        const holdingAimKey = s.keysHeld.has('ArrowLeft') || s.keysHeld.has('ArrowRight');
+        if (!holdingAimKey) {
+          s.aimKeyHoldTime = 0;
+        }
         if (canAim && s.keysHeld.size > 0) {
-          const fine = s.keysHeld.has('Shift') ? 0.25 : 1.0;
+          const fine = s.keysHeld.has('Shift') ? 0.14 : 1.0;
           let changed = false;
-          if (s.keysHeld.has('ArrowLeft')) {
-            s.aimAngle -= 0.72 * fine * dt;
-            changed = true;
-          }
-          if (s.keysHeld.has('ArrowRight')) {
-            s.aimAngle += 0.72 * fine * dt;
-            changed = true;
+          if (holdingAimKey) {
+            s.aimKeyHoldTime += dt;
+            // Start ultra-fine for short taps (~0.08 deg), then ramp smoothly for wide swings
+            const ramp = Math.min(1, s.aimKeyHoldTime / 0.45);
+            const angRate = (0.09 + 0.56 * ramp * ramp) * fine;
+            if (s.keysHeld.has('ArrowLeft')) {
+              s.aimAngle -= angRate * dt;
+              changed = true;
+            }
+            if (s.keysHeld.has('ArrowRight')) {
+              s.aimAngle += angRate * dt;
+              changed = true;
+            }
           }
           if (s.keysHeld.has('ArrowUp')) {
             s.power = Math.min(1, s.power + 0.55 * dt);
@@ -681,6 +864,15 @@ export default function App() {
             }
 
             const plan = planAIShot(planningBalls, s.match);
+            if (isActivePlayerOnEightBall(planningBalls, s.match) && plan.targetPocketId) {
+              const label = getPocketShortLabel(plan.targetPocketId, transformRef.current.isPortrait);
+              s.match = {
+                ...s.match,
+                calledEightPocketId: plan.targetPocketId,
+                lastCallout: `${s.match.players[s.match.activePlayer].name} calls ${label}`,
+              };
+              syncHudNow();
+            }
             ai.active = true;
             ai.elapsed = 0;
             ai.startAngle = s.aimAngle;
@@ -937,6 +1129,13 @@ export default function App() {
               !s.match.players[s.match.activePlayer].isAI &&
               !s.strikeAnim.active,
             isDraggingBreakCue: s.draggingBreakCue,
+            needsEightPocketCall:
+              s.screenState === 'playing' &&
+              s.match.phase === 'aiming' &&
+              !s.match.players[s.match.activePlayer].isAI &&
+              isActivePlayerOnEightBall(s.balls, s.match) &&
+              s.match.calledEightPocketId === null,
+            calledEightPocketId: s.screenState === 'playing' ? s.match.calledEightPocketId : null,
             ambientLightOffset: s.screenState === 'title' ? s.ambientLightOffset : undefined,
             shakeX,
             shakeY,
@@ -958,6 +1157,33 @@ export default function App() {
     };
   }, [recomputeTrajectoryIfNeeded, syncHudNow, triggerShoot]);
 
+  const hudNeedsEightPocketCall =
+    hudMatch.phase === 'aiming' &&
+    !hudMatch.players[hudMatch.activePlayer].isAI &&
+    isActivePlayerOnEightBall(hudBalls, hudMatch) &&
+    hudMatch.calledEightPocketId === null;
+
+  // Compact contextual table banner (only shown when action required: call 8-ball pocket, scratch/ball-in-hand, or active full-path hint)
+  let tableBannerText: string | null = null;
+  let tableBannerTone: 'copper' | 'alert' | 'sky' = 'copper';
+  if (screenState === 'playing') {
+    if (hudMatch.phase === 'ball_in_hand' && !hudMatch.players[hudMatch.activePlayer].isAI) {
+      const isScratch = hudMatch.lastCallout?.toLowerCase().includes('scratch');
+      tableBannerTone = 'alert';
+      tableBannerText = hudMatch.ballInHandBehindLine
+        ? 'Scratch on break · Tap behind kitchen to place cue'
+        : isScratch
+          ? 'Scratch · Tap felt to place cue ball'
+          : `${hudMatch.lastCallout ?? 'Foul'} · Tap felt to place cue`;
+    } else if (hudNeedsEightPocketCall) {
+      tableBannerTone = 'copper';
+      tableBannerText = 'On 8-Ball · Tap any glowing pocket to call your shot';
+    } else if (hudMatch.hintActiveForShot && hudMatch.phase === 'aiming') {
+      tableBannerTone = 'sky';
+      tableBannerText = 'Full-Path Hint Active · Adjust aim, power & spin freely';
+    }
+  }
+
   return (
     <div className="w-screen h-[100dvh] flex flex-col bg-[#0b1524] overflow-hidden select-none">
       {/* Top Perimeter HUD (visible only during active play / pause / gameover) */}
@@ -968,6 +1194,8 @@ export default function App() {
           guideLevel={guideLevel}
           muted={muted}
           canUndo={undoCount > 0}
+          needsEightPocketCall={hudNeedsEightPocketCall}
+          onActivateHint={handleActivateHint}
           onCycleGuide={handleCycleGuide}
           onToggleMute={handleToggleMute}
           onOpenRules={() => setRulesOpen(true)}
@@ -993,7 +1221,42 @@ export default function App() {
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
+          onWheel={handleCanvasWheel}
           className="block touch-none cursor-crosshair"
+        />
+
+        {/* Contextual action banner (only visible on 8-ball pocket call, scratch/ball-in-hand, or active hint) */}
+        {tableBannerText && (
+          <div
+            data-testid="table-action-banner"
+            className={`pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 z-10 px-3.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-medium shadow-lg whitespace-nowrap max-w-[92vw] truncate ${
+              tableBannerTone === 'alert'
+                ? 'bg-[#2a1419]/95 border-red-400/55 text-[#fde8e8]'
+                : tableBannerTone === 'sky'
+                  ? 'bg-[#0e2238]/95 border-sky-300/50 text-[#e0f2fe]'
+                  : 'bg-[#1a1a1f]/95 border-[#dd7f56]/70 text-[#faf9f5]'
+            }`}
+          >
+            {tableBannerText}
+          </div>
+        )}
+
+        {/* Sleek Vernier Precision Aim Wheel for surgical target-contact aiming */}
+        <FineAimWheel
+          aimAngle={hudAimAngle}
+          visible={
+            screenState === 'playing' &&
+            hudMatch.phase === 'aiming' &&
+            !hudMatch.players[hudMatch.activePlayer].isAI
+          }
+          onAimDelta={(delta) => {
+            simRef.current.aimAngle += delta;
+            simRef.current.trajectoryDirty = true;
+            simRef.current.needsRender = true;
+            recomputeTrajectoryIfNeeded();
+            setHudAimAngle(simRef.current.aimAngle);
+            setHudTrajectory(simRef.current.trajectory);
+          }}
         />
       </main>
 
@@ -1004,6 +1267,7 @@ export default function App() {
           power={hudPower}
           aimAngle={hudAimAngle}
           spin={hudSpin}
+          needsEightPocketCall={hudNeedsEightPocketCall}
           trajectory={hudTrajectory}
           onPowerChange={(p) => {
             simRef.current.power = p;

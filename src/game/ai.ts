@@ -9,6 +9,7 @@ export interface AIShotPlan {
   spin: SpinInput;
   cuePlacement?: Vec2;
   targetBallId: number | null;
+  targetPocketId: string | null;
 }
 
 function segmentClearOfBalls(
@@ -92,7 +93,7 @@ export function planAIShot(
 ): AIShotPlan {
   const cue = balls.find((b) => b.id === 0);
   if (!cue) {
-    return { aimAngle: 0, power: 0.6, spin: { x: 0, y: 0 }, targetBallId: null };
+    return { aimAngle: 0, power: 0.6, spin: { x: 0, y: 0 }, targetBallId: null, targetPocketId: null };
   }
 
   // Break shot: powerful slightly off-center hit with mild follow
@@ -105,6 +106,7 @@ export function planAIShot(
       power: 0.94,
       spin: { x: 0, y: 0.2 },
       targetBallId: apex?.id ?? null,
+      targetPocketId: null,
     };
   }
 
@@ -191,6 +193,7 @@ export function planAIShot(
           power,
           spin,
           targetBallId: obj.id,
+          targetPocketId: p.id,
         };
       }
     }
@@ -232,6 +235,7 @@ export function planAIShot(
               power: Math.max(0.45, Math.min(0.82, 0.35 + (distM + distC) / 1600)),
               spin: { x: 0, y: 0.1 },
               targetBallId: obj.id,
+              targetPocketId: p.id,
             };
           }
         }
@@ -253,16 +257,27 @@ export function planAIShot(
         fallbackBall = obj;
       }
     }
+    // Pick nearest pocket to fallback ball for any required 8-ball call
+    let nearestPocket = POCKETS[0].id;
+    let nearestPocketDist = Infinity;
+    for (const p of POCKETS) {
+      const pd = Math.hypot(p.x - fallbackBall.x, p.y - fallbackBall.y);
+      if (pd < nearestPocketDist) {
+        nearestPocketDist = pd;
+        nearestPocket = p.id;
+      }
+    }
     bestPlan = {
       aimAngle: Math.atan2(fallbackBall.y - cue.y, fallbackBall.x - cue.x),
       power: 0.48,
       spin: { x: 0, y: 0 },
       targetBallId: fallbackBall.id,
+      targetPocketId: nearestPocket,
     };
   }
 
   if (!bestPlan) {
-    return { aimAngle: 0, power: 0.5, spin: { x: 0, y: 0 }, targetBallId: null };
+    return { aimAngle: 0, power: 0.5, spin: { x: 0, y: 0 }, targetBallId: null, targetPocketId: null };
   }
 
   // Apply realistic human-like aim jitter according to difficulty

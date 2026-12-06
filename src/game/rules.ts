@@ -15,6 +15,7 @@ export function createInitialMatchState(
     fouls: 0,
     currentStreak: 0,
     bestStreak: 0,
+    hintsRemaining: 2,
   };
 
   const p2: PlayerState = {
@@ -36,6 +37,7 @@ export function createInitialMatchState(
     fouls: 0,
     currentStreak: 0,
     bestStreak: 0,
+    hintsRemaining: 2,
   };
 
   return {
@@ -46,6 +48,8 @@ export function createInitialMatchState(
     isBreakShot: true,
     phase: 'aiming',
     ballInHandBehindLine: true,
+    calledEightPocketId: null,
+    hintActiveForShot: false,
     winner: null,
     winReason: null,
     lastCallout: mode === 'solo' ? 'Break the rack to begin' : 'Player 1 to break',
@@ -67,6 +71,36 @@ export function getRemainingBallIds(balls: Ball[], group: 'solid' | 'stripe'): n
 export function isPlayerOnEightBall(balls: Ball[], playerGroup: 'solid' | 'stripe' | null): boolean {
   if (!playerGroup) return false;
   return countRemainingInGroup(balls, playerGroup) === 0;
+}
+
+/** True when the active competitive player is legally shooting at the 8-ball and must call a pocket */
+export function isActivePlayerOnEightBall(balls: Ball[], match: MatchState): boolean {
+  if (match.mode === 'solo' || match.isBreakShot) return false;
+  const active = match.players[match.activePlayer];
+  return isPlayerOnEightBall(balls, active.group);
+}
+
+export function getPocketShortLabel(pocketId: string, isPortrait: boolean): string {
+  if (isPortrait) {
+    switch (pocketId) {
+      case 'tr': return 'Top-Left Corner';
+      case 'br': return 'Top-Right Corner';
+      case 'tm': return 'Left Side';
+      case 'bm': return 'Right Side';
+      case 'tl': return 'Bottom-Left Corner';
+      case 'bl': return 'Bottom-Right Corner';
+      default: return 'Called Pocket';
+    }
+  }
+  switch (pocketId) {
+    case 'tl': return 'Top-Left Corner';
+    case 'tm': return 'Top Side';
+    case 'tr': return 'Top-Right Corner';
+    case 'bl': return 'Bottom-Left Corner';
+    case 'bm': return 'Bottom Side';
+    case 'br': return 'Bottom-Right Corner';
+    default: return 'Called Pocket';
+  }
 }
 
 /** Determine whether hitting `ballId` first is legal for the active player */
@@ -147,6 +181,7 @@ export function evaluateShot(
           ...prevMatch,
           players,
           isBreakShot: false,
+          hintActiveForShot: false,
           phase: 'game_over',
           winner: 0,
           winReason: `Table cleared in ${shooter.shotsTaken} shots`,
@@ -162,6 +197,7 @@ export function evaluateShot(
         ...prevMatch,
         players,
         isBreakShot: false,
+        hintActiveForShot: false,
         phase: record.cueScratched ? 'ball_in_hand' : 'aiming',
         ballInHandBehindLine: false,
         lastCallout: record.cueScratched
@@ -226,6 +262,7 @@ export function evaluateShot(
           ...prevMatch,
           players,
           isBreakShot: false,
+          hintActiveForShot: false,
           phase: 'game_over',
           winner: winnerIdx,
           winReason: record.cueScratched
@@ -239,34 +276,68 @@ export function evaluateShot(
     }
 
     if (wasOnEightBeforeShot && !foulReason) {
-      shooter.ballsPocketed += 1;
-      shooter.currentStreak += 1;
-      shooter.bestStreak = Math.max(shooter.bestStreak, shooter.currentStreak);
+      const eightDrop = record.pocketedDetails.find((d) => d.ballId === 8);
+      const calledPocket = prevMatch.calledEightPocketId;
+      const pocketMatched =
+        calledPocket === null || !eightDrop || eightDrop.pocketId === calledPocket;
+
+      if (pocketMatched) {
+        shooter.ballsPocketed += 1;
+        shooter.currentStreak += 1;
+        shooter.bestStreak = Math.max(shooter.bestStreak, shooter.currentStreak);
+        return {
+          nextMatch: {
+            ...prevMatch,
+            players,
+            isBreakShot: false,
+          hintActiveForShot: false,
+            calledEightPocketId: null,
+            phase: 'game_over',
+            winner: shooterIdx,
+            winReason: calledPocket
+              ? `${shooter.name} sank the 8-ball in the called pocket`
+              : `${shooter.name} legally pocketed the 8-ball`,
+            lastCallout: `${shooter.name} wins!`,
+            turnCount: prevMatch.turnCount + 1,
+          },
+          respotCueBall: false,
+        };
+      }
+
+      // 8-ball dropped into an uncalled pocket => immediate loss!
+      shooter.fouls += 1;
+      shooter.currentStreak = 0;
       return {
         nextMatch: {
           ...prevMatch,
           players,
           isBreakShot: false,
+          hintActiveForShot: false,
+          calledEightPocketId: null,
           phase: 'game_over',
-          winner: shooterIdx,
-          winReason: `${shooter.name} legally pocketed the 8-ball`,
-          lastCallout: `${shooter.name} wins!`,
+          winner: oppIdx,
+          winReason: `${shooter.name} sank the 8-ball in the wrong pocket`,
+          lastCallout: `${opp.name} wins · Wrong 8-ball pocket`,
           turnCount: prevMatch.turnCount + 1,
         },
         respotCueBall: false,
       };
     } else {
-      // Early 8-ball or foul on 8-ball => immediate loss
+      // Early 8-ball or scratch/foul while pocketing 8-ball => immediate loss
       shooter.fouls += 1;
       shooter.currentStreak = 0;
       const reason = !wasOnEightBeforeShot
         ? `${shooter.name} pocketed the 8-ball early`
-        : `${shooter.name} committed a foul (${foulReason}) on the 8-ball`;
+        : record.cueScratched
+          ? `${shooter.name} scratched while pocketing the 8-ball`
+          : `${shooter.name} committed a foul (${foulReason}) on the 8-ball`;
       return {
         nextMatch: {
           ...prevMatch,
           players,
           isBreakShot: false,
+          hintActiveForShot: false,
+          calledEightPocketId: null,
           phase: 'game_over',
           winner: oppIdx,
           winReason: reason,
@@ -278,20 +349,31 @@ export function evaluateShot(
     }
   }
 
-  // Handle standard foul (no 8-ball pocketed)
+  // Handle standard foul (no 8-ball pocketed — including scratch while shooting at 8-ball!)
   if (foulReason) {
     shooter.fouls += 1;
     shooter.currentStreak = 0;
     const behindLine = prevMatch.isBreakShot && record.cueScratched;
+    const scratchTag = record.cueScratched
+      ? prevMatch.isBreakShot
+        ? 'Scratch on break'
+        : wasOnEightBeforeShot
+          ? 'Scratch on 8-ball'
+          : 'Scratch'
+      : `Foul: ${foulReason}`;
     return {
       nextMatch: {
         ...prevMatch,
         players,
         activePlayer: oppIdx,
         isBreakShot: false,
+        hintActiveForShot: false,
+        calledEightPocketId: null,
         phase: opp.isAI ? 'ai_thinking' : 'ball_in_hand',
         ballInHandBehindLine: behindLine,
-        lastCallout: `Foul: ${foulReason} · ${opp.name} ball in hand`,
+        lastCallout: behindLine
+          ? `${scratchTag} · ${opp.name} behind kitchen`
+          : `${scratchTag} · ${opp.name} ball in hand`,
         turnCount: prevMatch.turnCount + 1,
       },
       respotCueBall: record.cueScratched,
@@ -355,12 +437,14 @@ export function evaluateShot(
         players,
         activePlayer: shooterIdx,
         isBreakShot: false,
+        hintActiveForShot: false,
+        calledEightPocketId: null,
         phase: shooter.isAI ? 'ai_thinking' : 'aiming',
         ballInHandBehindLine: false,
         lastCallout:
           assignedGroupMsg ??
           (onEightNow
-            ? `${shooter.name} is on the 8-ball!`
+            ? `${shooter.name} on 8-ball · Call a pocket`
             : `${shooter.name} continues (${shooter.currentStreak} run)`),
         turnCount: prevMatch.turnCount + 1,
       },
@@ -370,15 +454,20 @@ export function evaluateShot(
 
   // Turn passes cleanly to opponent
   shooter.currentStreak = 0;
+  const oppOnEight = isPlayerOnEightBall(ballsAfterShot, opp.group);
   return {
     nextMatch: {
       ...prevMatch,
       players,
       activePlayer: oppIdx,
       isBreakShot: false,
+      hintActiveForShot: false,
+      calledEightPocketId: null,
       phase: opp.isAI ? 'ai_thinking' : 'aiming',
       ballInHandBehindLine: false,
-      lastCallout: `${opp.name}'s turn`,
+      lastCallout: oppOnEight
+        ? `${opp.name} on 8-ball · Call a pocket`
+        : `${opp.name}'s turn`,
       turnCount: prevMatch.turnCount + 1,
     },
     respotCueBall: false,

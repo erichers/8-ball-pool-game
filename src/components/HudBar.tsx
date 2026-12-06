@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { BookOpen, Compass, Pause, RotateCcw, Undo2, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Compass, Pause, RotateCcw, Sparkles, Undo2, Volume2, VolumeX } from 'lucide-react';
 import { BALL_VISUALS } from '../game/constants';
 import { getRemainingBallIds } from '../game/rules';
 import type { AimGuideLevel, Ball, MatchState, SpinInput, TrajectoryPreview } from '../game/types';
@@ -15,11 +15,13 @@ interface HudBarProps {
   guideLevel: AimGuideLevel;
   muted: boolean;
   canUndo: boolean;
+  needsEightPocketCall: boolean;
   trajectory: TrajectoryPreview | null;
   onPowerChange: (power: number) => void;
   onSpinChange: (spin: SpinInput) => void;
   onAimNudge: (deltaRad: number) => void;
   onShoot: () => void;
+  onActivateHint: () => void;
   onCycleGuide: () => void;
   onToggleMute: () => void;
   onOpenRules: () => void;
@@ -137,6 +139,8 @@ export function TopHud({
   guideLevel,
   muted,
   canUndo,
+  needsEightPocketCall,
+  onActivateHint,
   onCycleGuide,
   onToggleMute,
   onOpenRules,
@@ -150,6 +154,8 @@ export function TopHud({
   | 'guideLevel'
   | 'muted'
   | 'canUndo'
+  | 'needsEightPocketCall'
+  | 'onActivateHint'
   | 'onCycleGuide'
   | 'onToggleMute'
   | 'onOpenRules'
@@ -159,6 +165,13 @@ export function TopHud({
 >) {
   const p1 = match.players[0];
   const p2 = match.players[1];
+  const activePlayerState = match.players[match.activePlayer];
+  const hintsLeft = activePlayerState.hintsRemaining;
+  const canUseHint =
+    match.phase === 'aiming' &&
+    !activePlayerState.isAI &&
+    !match.hintActiveForShot &&
+    hintsLeft > 0;
 
   const renderGroupBalls = (group: 'solid' | 'stripe' | null) => {
     if (!group) {
@@ -248,13 +261,17 @@ export function TopHud({
           >
             {match.phase === 'ball_in_hand'
               ? match.ballInHandBehindLine
-                ? 'Ball in hand · Place behind kitchen line'
+                ? 'Scratch on break · Place behind kitchen line'
                 : 'Ball in hand · Tap table to place cue ball'
-              : match.isBreakShot
-                ? 'Break · Drag cue anywhere behind kitchen'
-                : match.phase === 'ai_thinking'
-                  ? `${p2.name} lining up shot…`
-                  : match.lastCallout ?? 'Ready to shoot'}
+              : needsEightPocketCall
+                ? 'On 8-Ball · Tap any pocket to call your shot'
+                : match.calledEightPocketId
+                  ? '8-Ball pocket called · Tap another pocket to change'
+                  : match.isBreakShot
+                    ? 'Break · Drag cue anywhere behind kitchen'
+                    : match.phase === 'ai_thinking'
+                      ? `${p2.name} lining up shot…`
+                      : match.lastCallout ?? 'Ready to shoot'}
           </span>
         </div>
 
@@ -313,6 +330,39 @@ export function TopHud({
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={!canUseHint && !match.hintActiveForShot}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                if (canUseHint) onActivateHint();
+              }}
+              aria-label={
+                match.hintActiveForShot
+                  ? 'Full-path physics hint active'
+                  : `Full-path physics hint (${hintsLeft} remaining)`
+              }
+              title={
+                match.hintActiveForShot
+                  ? 'Full-path physics hint active for this shot'
+                  : `Extend full cue & target path (${hintsLeft} left this game)`
+              }
+              className={`min-w-[44px] min-h-[40px] sm:h-9 px-2 sm:px-2.5 rounded-xl border flex items-center justify-center gap-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                match.hintActiveForShot
+                  ? 'border-[#dd7f56] bg-[#c96a42]/28 text-[#faf9f5] cursor-default'
+                  : canUseHint
+                    ? 'border-[#c96a42]/55 bg-[#1a2638] hover:bg-[#23334b] text-[#faf9f5] cursor-pointer'
+                    : 'border-[#faf9f5]/10 bg-[#141e2e] text-[#7f8794] opacity-45 cursor-not-allowed'
+              }`}
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${match.hintActiveForShot || canUseHint ? 'text-[#dd7f56]' : 'text-[#7f8794]'}`} />
+              <span className="hidden md:inline">{match.hintActiveForShot ? 'Hint On' : 'Hint'}</span>
+              <span className="font-mono-tabular text-[11px] font-semibold">
+                {match.hintActiveForShot ? '✓' : hintsLeft}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -383,6 +433,7 @@ export function BottomControlDock({
   power,
   aimAngle,
   spin,
+  needsEightPocketCall,
   trajectory,
   onPowerChange,
   onSpinChange,
@@ -394,6 +445,7 @@ export function BottomControlDock({
   | 'power'
   | 'aimAngle'
   | 'spin'
+  | 'needsEightPocketCall'
   | 'trajectory'
   | 'onPowerChange'
   | 'onSpinChange'
@@ -401,10 +453,13 @@ export function BottomControlDock({
   | 'onShoot'
 >) {
   const canControl = match.phase === 'aiming' && !match.players[match.activePlayer].isAI;
+  const canShootNow = canControl && !needsEightPocketCall;
   const deg = (((aimAngle * 180) / Math.PI) % 360 + 360) % 360;
 
   let shotSummary = 'Open aim';
-  if (trajectory) {
+  if (needsEightPocketCall) {
+    shotSummary = 'Tap pocket to call 8';
+  } else if (trajectory) {
     if (trajectory.hitType === 'ball' && trajectory.targetBallId !== null) {
       if (!trajectory.isLegalTarget) {
         shotSummary = `Foul risk · Ball ${trajectory.targetBallId}`;
@@ -432,20 +487,20 @@ export function BottomControlDock({
 
           <button
             type="button"
-            disabled={!canControl}
+            disabled={!canShootNow}
             onClick={(e) => {
               e.currentTarget.blur();
               onShoot();
             }}
-            className="h-11 px-5 rounded-xl bg-[#c96a42] hover:bg-[#dd7f56] active:scale-95 disabled:bg-[#2a3342] disabled:text-[#7f8794] text-[#faf9f5] text-sm font-semibold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+            className="h-11 px-4 sm:px-5 rounded-xl bg-[#c96a42] hover:bg-[#dd7f56] active:scale-95 disabled:bg-[#2a3342] disabled:text-[#9ea6b3] text-[#faf9f5] text-sm font-semibold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
           >
-            Shoot
+            {needsEightPocketCall ? 'Call Pocket' : 'Shoot'}
           </button>
         </div>
 
         {/* Right: Desktop Fine-Tune Aim + Shot Telemetry Readout */}
         <div className="hidden md:flex items-center gap-3 shrink-0">
-          <div className="flex flex-col items-end leading-tight min-w-[116px]">
+          <div className="flex flex-col items-end leading-tight min-w-[122px]">
             <span
               className={`text-xs font-medium whitespace-nowrap ${
                 trajectory && !trajectory.isLegalTarget ? 'text-red-400' : 'text-[#faf9f5]'
@@ -454,40 +509,100 @@ export function BottomControlDock({
               {shotSummary}
             </span>
             <span className="font-mono-tabular text-[11px] text-[#939085]">
-              Angle {deg.toFixed(1)}°
+              Angle {deg.toFixed(2)}°
             </span>
           </div>
 
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={!canControl}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onAimNudge(-0.008);
-              }}
-              aria-label="Fine aim counter-clockwise"
-              title="Fine aim left (Left Arrow)"
-              className="w-9 h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
-            >
-              −
-            </button>
-            <button
-              type="button"
-              disabled={!canControl}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onAimNudge(0.008);
-              }}
-              aria-label="Fine aim clockwise"
-              title="Fine aim right (Right Arrow)"
-              className="w-9 h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
-            >
-              +
-            </button>
-          </div>
+          <FineNudgeControls disabled={!canControl} onAimNudge={onAimNudge} />
         </div>
       </div>
+    </div>
+  );
+}
+
+function FineNudgeControls({
+  disabled,
+  onAimNudge,
+}: {
+  disabled: boolean;
+  onAimNudge: (deltaRad: number) => void;
+}) {
+  const holdTimerRef = useRef<number | null>(null);
+  const holdIntervalRef = useRef<number | null>(null);
+
+  const stopHold = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdIntervalRef.current !== null) {
+      window.clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  };
+
+  const startHold = (dir: -1 | 1, shiftKey: boolean) => {
+    if (disabled) return;
+    stopHold();
+    const step = (shiftKey ? 0.00045 : 0.0012) * dir;
+    onAimNudge(step);
+    holdTimerRef.current = window.setTimeout(() => {
+      holdIntervalRef.current = window.setInterval(() => {
+        onAimNudge(step * 0.85);
+      }, 36);
+    }, 220);
+  };
+
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        disabled={disabled}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          startHold(-1, e.shiftKey);
+        }}
+        onPointerUp={(e) => {
+          stopHold();
+          e.currentTarget.blur();
+        }}
+        onPointerCancel={stopHold}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onAimNudge(e.shiftKey ? -0.00045 : -0.0012);
+          }
+        }}
+        aria-label="Fine aim counter-clockwise"
+        title="Micro aim left (0.07° · hold for smooth sweep)"
+        className="w-9 h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
+      >
+        −
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          startHold(1, e.shiftKey);
+        }}
+        onPointerUp={(e) => {
+          stopHold();
+          e.currentTarget.blur();
+        }}
+        onPointerCancel={stopHold}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onAimNudge(e.shiftKey ? 0.00045 : 0.0012);
+          }
+        }}
+        aria-label="Fine aim clockwise"
+        title="Micro aim right (0.07° · hold for smooth sweep)"
+        className="w-9 h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
+      >
+        +
+      </button>
     </div>
   );
 }
