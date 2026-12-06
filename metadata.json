@@ -1,0 +1,6 @@
+{
+  "name": "Ulric Eight-Ball",
+  "description": "High-fidelity 8-ball pool simulation with realistic spin physics, trajectory guides, and Ulric studio craft.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

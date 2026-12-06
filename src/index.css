@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+:root {
+  --ulric-bg: #0b1524;
+  --ulric-navy: #10243e;
+  --ulric-surface: #151b26;
+  --ulric-walnut: #1e1b18;
+  --ulric-ivory: #faf9f5;
+  --ulric-stone: #c9c4b8;
+  --ulric-muted: #939085;
+  --ulric-copper: #c96a42;
+  --ulric-copper-bright: #dd7f56;
+  --ulric-line: rgba(250, 249, 245, 0.12);
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--ulric-bg);
+  color: var(--ulric-ivory);
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.font-editorial {
+  font-family: 'Fraunces', Georgia, serif;
+}
+
+.font-mono-tabular {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--ulric-copper-bright);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
