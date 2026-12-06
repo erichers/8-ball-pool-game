@@ -10,9 +10,9 @@ interface TitleOverlayProps {
 }
 
 const MODE_OPTIONS: Array<{ id: GameMode; label: string; detail: string }> = [
-  { id: 'ai', label: 'vs Computer', detail: 'Play against Ulric AI' },
-  { id: 'local', label: 'Pass & Play', detail: 'Two players, one table' },
-  { id: 'solo', label: 'Solo Practice', detail: 'Free rack, spin lab & undo' },
+  { id: 'ai', label: 'vs Computer', detail: 'Play Ulric AI' },
+  { id: 'local', label: 'Pass & Play', detail: '2P one device' },
+  { id: 'solo', label: 'Solo Lab', detail: 'Free rack & undo' },
 ];
 
 const DIFFICULTIES: Array<{ id: AIDifficulty; label: string }> = [
@@ -30,23 +30,32 @@ export function TitleOverlay({
 }: TitleOverlayProps) {
   return (
     <div
-      className="fixed inset-0 z-20 flex flex-col justify-between p-6 sm:p-10 pointer-events-none"
+      className="fixed inset-0 z-20 flex flex-col justify-between p-5 sm:p-10 pt-safe pb-safe pointer-events-none"
       style={{
         background:
-          'linear-gradient(100deg, rgba(11, 21, 36, 0.96) 0%, rgba(11, 21, 36, 0.92) 42%, rgba(11, 21, 36, 0.58) 56%, rgba(11, 21, 36, 0.18) 100%)',
+          'linear-gradient(180deg, rgba(11, 21, 36, 0.45) 0%, rgba(11, 21, 36, 0.25) 36%, rgba(11, 21, 36, 0.90) 64%, rgba(11, 21, 36, 0.98) 100%)',
       }}
     >
+      {/* Desktop horizontal editorial scrim overlay */}
+      <div
+        className="hidden sm:block fixed inset-0 -z-10 pointer-events-none"
+        style={{
+          background:
+            'linear-gradient(100deg, rgba(11, 21, 36, 0.96) 0%, rgba(11, 21, 36, 0.92) 42%, rgba(11, 21, 36, 0.56) 58%, rgba(11, 21, 36, 0.16) 100%)',
+        }}
+      />
+
       {/* Top quiet brand provenance line */}
-      <div className="flex items-center justify-between text-xs text-[#c9c4b8]">
+      <div className="flex items-center justify-between text-xs text-[#c9c4b8] pt-1 sm:pt-0">
         <span>Eugene, Oregon · Studio Billiards</span>
-        <span>Regulation 8-Ball Physics</span>
+        <span className="hidden sm:inline">Regulation 8-Ball Physics</span>
       </div>
 
-      {/* Main Left-Third Editorial Lockup over calm negative space */}
-      <div className="max-w-lg flex flex-col gap-7 pointer-events-auto my-auto">
+      {/* Mobile: anchored cleanly in bottom thumb zone below the visible top racked balls; Desktop: left-third editorial */}
+      <div className="w-full sm:max-w-lg flex flex-col gap-5 sm:gap-7 pointer-events-auto mt-auto sm:my-auto pb-2 sm:pb-0">
         <UlricLogo
           size="lg"
-          subtitle="True 3D spin dynamics, worsted cloth friction, English rail deflection, and live bank-shot trajectory vectors."
+          subtitle="True 3D spin dynamics, worsted cloth friction, English rail deflection, and live bank-shot vectors."
         />
 
         {/* Mode selection */}
@@ -65,14 +74,14 @@ export function TitleOverlay({
                   role="radio"
                   aria-checked={active}
                   onClick={() => onModeChange(opt.id)}
-                  className={`px-3.5 py-3 rounded-lg text-left border transition-colors ${
+                  className={`min-h-[56px] px-3 py-2.5 rounded-2xl sm:rounded-xl text-left border transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#1c293d] border-[#c96a42] text-[#faf9f5]'
                       : 'bg-[#121c2c]/90 border-[#faf9f5]/12 text-[#c9c4b8] hover:border-[#faf9f5]/28 hover:text-[#faf9f5]'
                   }`}
                 >
-                  <div className="text-sm font-semibold whitespace-nowrap">{opt.label}</div>
-                  <div className="text-[11px] text-[#939085] mt-0.5 leading-snug">
+                  <div className="text-xs sm:text-sm font-semibold whitespace-nowrap">{opt.label}</div>
+                  <div className="text-[10px] sm:text-[11px] text-[#939085] mt-0.5 leading-snug truncate">
                     {opt.detail}
                   </div>
                 </button>
@@ -82,9 +91,9 @@ export function TitleOverlay({
 
           {/* Difficulty selector when playing vs Computer */}
           {mode === 'ai' && (
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center justify-between pt-0.5">
               <span className="text-xs text-[#c9c4b8]">Opponent skill</span>
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#121c2c] border border-[#faf9f5]/10">
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#121c2c] border border-[#faf9f5]/10">
                 {DIFFICULTIES.map((d) => {
                   const active = difficulty === d.id;
                   return (
@@ -92,7 +101,7 @@ export function TitleOverlay({
                       key={d.id}
                       type="button"
                       onClick={() => onDifficultyChange(d.id)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      className={`min-h-[34px] px-3 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                         active
                           ? 'bg-[#c96a42] text-[#faf9f5]'
                           : 'text-[#c9c4b8] hover:text-[#faf9f5]'
@@ -107,8 +116,8 @@ export function TitleOverlay({
           )}
         </div>
 
-        {/* Single dominant primary Start CTA */}
-        <div className="flex items-center gap-4">
+        {/* Single dominant primary Start CTA (full-width native iOS button on mobile) */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
           <button
             type="button"
             data-start="true"
@@ -116,17 +125,17 @@ export function TitleOverlay({
               e.currentTarget.blur();
               onStart();
             }}
-            className="px-7 py-3.5 rounded-lg bg-[#c96a42] hover:bg-[#dd7f56] active:scale-[0.99] text-[#faf9f5] font-semibold text-sm tracking-wide transition-all whitespace-nowrap cursor-pointer shadow-lg"
+            className="w-full sm:w-auto min-h-[50px] px-7 py-3 rounded-2xl sm:rounded-xl bg-[#c96a42] hover:bg-[#dd7f56] active:scale-[0.98] text-[#faf9f5] font-semibold text-sm tracking-wide transition-all whitespace-nowrap cursor-pointer shadow-lg"
           >
             Start Match
           </button>
-          <span className="text-xs text-[#939085]">Press Enter or Space</span>
+          <span className="hidden sm:inline text-xs text-[#939085]">Press Enter or Space</span>
         </div>
       </div>
 
       {/* Single flat borderless control hint line in bottom safe margin */}
-      <div className="text-xs text-[#939085] tracking-normal">
-        Drag table to aim · Arrow keys fine-tune · Click cue ball for spin · Space to shoot · Esc to pause
+      <div className="text-[11px] sm:text-xs text-[#939085] tracking-normal text-center sm:text-left">
+        Drag cue in kitchen to position · Drag felt to aim · Tap cue ball for spin
       </div>
     </div>
   );

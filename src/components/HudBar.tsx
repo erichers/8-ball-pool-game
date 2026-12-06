@@ -1,4 +1,5 @@
-import { Compass, Pause, RotateCcw, Undo2, Volume2, VolumeX } from 'lucide-react';
+import React, { useRef } from 'react';
+import { BookOpen, Compass, Pause, RotateCcw, Undo2, Volume2, VolumeX } from 'lucide-react';
 import { BALL_VISUALS } from '../game/constants';
 import { getRemainingBallIds } from '../game/rules';
 import type { AimGuideLevel, Ball, MatchState, SpinInput, TrajectoryPreview } from '../game/types';
@@ -21,6 +22,7 @@ interface HudBarProps {
   onShoot: () => void;
   onCycleGuide: () => void;
   onToggleMute: () => void;
+  onOpenRules: () => void;
   onUndo: () => void;
   onRerack: () => void;
   onPause: () => void;
@@ -51,6 +53,84 @@ function BallTray({ ids }: { ids: number[] }) {
   );
 }
 
+/** Tactile native-iOS thumb power track (easy horizontal drag + direct tap anywhere on bar) */
+function TouchPowerTrack({
+  power,
+  disabled,
+  onChange,
+}: {
+  power: number;
+  disabled: boolean;
+  onChange: (p: number) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  const updateFromClientX = (clientX: number, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const frac = (clientX - rect.left) / Math.max(1, rect.width);
+    const clamped = Math.max(0.1, Math.min(1, frac));
+    onChange(Number(clamped.toFixed(2)));
+  };
+
+  const pct = Math.round(power * 100);
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      aria-label="Cue Power"
+      aria-valuemin={10}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+      tabIndex={disabled ? -1 : 0}
+      onPointerDown={(e) => {
+        if (disabled) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        draggingRef.current = true;
+        updateFromClientX(e.clientX, e.currentTarget);
+      }}
+      onPointerMove={(e) => {
+        if (!draggingRef.current || disabled) return;
+        updateFromClientX(e.clientX, e.currentTarget);
+      }}
+      onPointerUp={(e) => {
+        if (draggingRef.current) {
+          draggingRef.current = false;
+          try {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+        }
+      }}
+      onKeyDown={(e) => {
+        if (disabled) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          onChange(Math.min(1, power + 0.04));
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          onChange(Math.max(0.1, power - 0.04));
+        }
+      }}
+      className={`relative flex-1 max-w-[240px] h-11 rounded-xl bg-[#182334] border border-[#faf9f5]/12 overflow-hidden select-none touch-none flex items-center px-3 ${
+        disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-ew-resize'
+      }`}
+    >
+      {/* Filled power bar */}
+      <div
+        className="absolute inset-y-0 left-0 bg-[#c96a42]/40 border-r-2 border-[#dd7f56] pointer-events-none"
+        style={{ width: `${pct}%` }}
+      />
+      <div className="relative z-10 w-full flex items-center justify-between text-xs pointer-events-none">
+        <span className="text-[#c9c4b8] font-medium">Power</span>
+        <span className="font-mono-tabular font-semibold text-[#faf9f5]">{pct}%</span>
+      </div>
+    </div>
+  );
+}
+
 export function TopHud({
   match,
   balls,
@@ -59,6 +139,7 @@ export function TopHud({
   canUndo,
   onCycleGuide,
   onToggleMute,
+  onOpenRules,
   onUndo,
   onRerack,
   onPause,
@@ -71,6 +152,7 @@ export function TopHud({
   | 'canUndo'
   | 'onCycleGuide'
   | 'onToggleMute'
+  | 'onOpenRules'
   | 'onUndo'
   | 'onRerack'
   | 'onPause'
@@ -97,164 +179,199 @@ export function TopHud({
   const soloRemaining = balls.filter((b) => !b.pocketed && b.id !== 0).length;
 
   return (
-    <div className="w-full h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 bg-[#101927]/95 border-b border-[#faf9f5]/10 shrink-0 pointer-events-auto">
-      {/* Left: Brand + Player 1 */}
-      <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
-        <UlricLogo size="sm" />
-        <div className="h-5 w-px bg-[#faf9f5]/12 hidden sm:block" />
-
-        {match.mode === 'solo' ? (
-          <div className="flex items-center gap-2 sm:gap-3 text-xs min-w-0">
-            <span className="font-semibold text-[#faf9f5] whitespace-nowrap">Solo</span>
-            <span className="text-[#939085]" aria-hidden="true">·</span>
-            <span className="font-mono-tabular text-[#c9c4b8] whitespace-nowrap">
-              {soloRemaining} left
-            </span>
-            <span className="text-[#939085] hidden md:inline" aria-hidden="true">·</span>
-            <span className="font-mono-tabular text-[#c9c4b8] hidden md:inline whitespace-nowrap">
-              Shots {p1.shotsTaken}
-            </span>
-            <span className="text-[#939085] hidden md:inline" aria-hidden="true">·</span>
-            <span className="font-mono-tabular text-[#dd7f56] hidden md:inline whitespace-nowrap">
-              Best run {p1.bestStreak}
-            </span>
+    <div className="w-full pt-safe bg-[#0f1826]/95 border-b border-[#faf9f5]/10 shrink-0 pointer-events-auto">
+      <div className="h-12 sm:h-14 px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Left: Brand + Player 1 */}
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+          {/* Compact Ulric baton mark on mobile, full wordmark on sm+ */}
+          <div className="sm:hidden shrink-0 flex items-center" aria-label="Ulric">
+            <svg viewBox="0 0 32 20" className="h-4 w-auto" aria-hidden="true">
+              <g transform="translate(16 10) rotate(-21)">
+                <rect x="-12" y="-3.5" width="24" height="7" rx="3.5" fill="#c96a42" />
+              </g>
+            </svg>
           </div>
-        ) : (
-          <div
-            className={`items-center gap-3 px-2.5 py-1 rounded-md transition-colors ${
-              match.activePlayer === 0
-                ? 'flex bg-[#1c2b40] border border-[#c96a42]/70'
-                : 'hidden sm:flex border border-transparent opacity-75'
-            }`}
-          >
-            <div className="flex flex-col leading-tight">
-              <span className="text-xs font-semibold text-[#faf9f5] whitespace-nowrap">
-                {p1.name}
-                {match.activePlayer === 0 ? ' · Turn' : ''}
+          <div className="hidden sm:flex">
+            <UlricLogo size="sm" />
+          </div>
+          <div className="h-5 w-px bg-[#faf9f5]/12 hidden sm:block" />
+
+          {match.mode === 'solo' ? (
+            <div className="flex items-center gap-2 sm:gap-3 text-xs min-w-0">
+              <span className="font-semibold text-[#faf9f5] whitespace-nowrap">Solo</span>
+              <span className="text-[#939085]" aria-hidden="true">·</span>
+              <span className="font-mono-tabular text-[#c9c4b8] whitespace-nowrap">
+                {soloRemaining} left
               </span>
-              <span className="text-[11px] text-[#939085] whitespace-nowrap">
-                {p1.group === 'solid' ? 'Solids 1–7' : p1.group === 'stripe' ? 'Stripes 9–15' : 'Unassigned'}
+              <span className="text-[#939085] hidden md:inline" aria-hidden="true">·</span>
+              <span className="font-mono-tabular text-[#c9c4b8] hidden md:inline whitespace-nowrap">
+                Shots {p1.shotsTaken}
+              </span>
+              <span className="text-[#939085] hidden md:inline" aria-hidden="true">·</span>
+              <span className="font-mono-tabular text-[#dd7f56] hidden md:inline whitespace-nowrap">
+                Best run {p1.bestStreak}
               </span>
             </div>
-            <div className="hidden lg:flex">{renderGroupBalls(p1.group)}</div>
-          </div>
-        )}
-      </div>
-
-      {/* Center: Live callout / turn prompt */}
-      <div className="hidden md:flex flex-col items-center text-center min-w-0 px-2">
-        <span
-          className="text-xs font-medium text-[#faf9f5] truncate max-w-[340px]"
-          data-testid="status-callout"
-        >
-          {match.phase === 'ball_in_hand'
-            ? match.ballInHandBehindLine
-              ? 'Ball in hand · Place behind head line'
-              : 'Ball in hand · Click table to place cue ball'
-            : match.phase === 'ai_thinking'
-              ? `${p2.name} lining up shot…`
-              : match.lastCallout ?? 'Ready to shoot'}
-        </span>
-      </div>
-
-      {/* Right: Player 2 (if competitive) + compact utility icon buttons */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        {match.mode !== 'solo' && (
-          <div
-            className={`items-center gap-3 px-2.5 py-1 rounded-md transition-colors ${
-              match.activePlayer === 1
-                ? 'flex bg-[#1c2b40] border border-[#c96a42]/70'
-                : 'hidden sm:flex border border-transparent opacity-75'
-            }`}
-          >
-            <div className="hidden lg:flex">{renderGroupBalls(p2.group)}</div>
-            <div className="flex flex-col items-end leading-tight">
-              <span className="text-xs font-semibold text-[#faf9f5] whitespace-nowrap">
-                {match.activePlayer === 1 ? 'Turn · ' : ''}
-                {p2.name}
-              </span>
-              <span className="text-[11px] text-[#939085] whitespace-nowrap">
-                {p2.group === 'solid' ? 'Solids 1–7' : p2.group === 'stripe' ? 'Stripes 9–15' : 'Unassigned'}
-              </span>
+          ) : (
+            <div
+              className={`items-center gap-3 px-2.5 py-1 rounded-lg transition-colors min-w-0 ${
+                match.activePlayer === 0
+                  ? 'flex bg-[#1b293d] border border-[#c96a42]/70'
+                  : 'hidden sm:flex border border-transparent opacity-75'
+              }`}
+            >
+              <div className="flex flex-col leading-tight min-w-0">
+                <span className="text-xs font-semibold text-[#faf9f5] whitespace-nowrap truncate">
+                  {p1.name}
+                  {match.activePlayer === 0 ? ' · Turn' : ''}
+                </span>
+                <span className="text-[10px] sm:text-[11px] text-[#939085] whitespace-nowrap">
+                  {match.isBreakShot
+                    ? 'Drag cue in kitchen'
+                    : p1.group === 'solid'
+                      ? 'Solids 1–7'
+                      : p1.group === 'stripe'
+                        ? 'Stripes 9–15'
+                        : 'Open table'}
+                </span>
+              </div>
+              <div className="hidden lg:flex">{renderGroupBalls(p1.group)}</div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        <div className="flex items-center gap-1.5">
-          {match.mode === 'solo' && (
-            <>
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={!canUndo}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onUndo();
-                }}
-                aria-label="Undo last shot"
-                title="Undo last shot"
-                className="w-9 h-9 rounded-md border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Undo2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onRerack();
-                }}
-                aria-label="Re-rack table"
-                title="Re-rack table (R)"
-                className="w-9 h-9 rounded-md border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-            </>
+        {/* Center: Live callout / turn prompt (desktop) */}
+        <div className="hidden md:flex flex-col items-center text-center min-w-0 px-2">
+          <span
+            className="text-xs font-medium text-[#faf9f5] truncate max-w-[340px]"
+            data-testid="status-callout"
+          >
+            {match.phase === 'ball_in_hand'
+              ? match.ballInHandBehindLine
+                ? 'Ball in hand · Place behind kitchen line'
+                : 'Ball in hand · Tap table to place cue ball'
+              : match.isBreakShot
+                ? 'Break · Drag cue anywhere behind kitchen'
+                : match.phase === 'ai_thinking'
+                  ? `${p2.name} lining up shot…`
+                  : match.lastCallout ?? 'Ready to shoot'}
+          </span>
+        </div>
+
+        {/* Right: Player 2 (if competitive) + 44px touch-friendly utility icon buttons */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {match.mode !== 'solo' && (
+            <div
+              className={`items-center gap-3 px-2.5 py-1 rounded-lg transition-colors ${
+                match.activePlayer === 1
+                  ? 'flex bg-[#1b293d] border border-[#c96a42]/70'
+                  : 'hidden sm:flex border border-transparent opacity-75'
+              }`}
+            >
+              <div className="hidden lg:flex">{renderGroupBalls(p2.group)}</div>
+              <div className="flex flex-col items-end leading-tight">
+                <span className="text-xs font-semibold text-[#faf9f5] whitespace-nowrap">
+                  {match.activePlayer === 1 ? 'Turn · ' : ''}
+                  {p2.name}
+                </span>
+                <span className="text-[10px] sm:text-[11px] text-[#939085] whitespace-nowrap">
+                  {p2.group === 'solid' ? 'Solids 1–7' : p2.group === 'stripe' ? 'Stripes 9–15' : 'Open table'}
+                </span>
+              </div>
+            </div>
           )}
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onCycleGuide();
-            }}
-            aria-label={`Trajectory guide: ${guideLevel}`}
-            title={`Trajectory guide: ${guideLevel} (G)`}
-            className="h-9 px-2.5 rounded-md border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Compass className="w-3.5 h-3.5 text-[#dd7f56]" />
-            <span className="hidden sm:inline capitalize">{guideLevel}</span>
-          </button>
+          <div className="flex items-center gap-1">
+            {match.mode === 'solo' && (
+              <>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  disabled={!canUndo}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onUndo();
+                  }}
+                  aria-label="Undo last shot"
+                  title="Undo last shot"
+                  className="min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Undo2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onRerack();
+                  }}
+                  aria-label="Re-rack table"
+                  title="Re-rack table (R)"
+                  className="min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </>
+            )}
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleMute();
-            }}
-            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            title={muted ? 'Unmute (M)' : 'Mute (M)'}
-            className="w-9 h-9 rounded-md border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-[#939085]" /> : <Volume2 className="w-4 h-4" />}
-          </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenRules();
+              }}
+              aria-label="Rules and regulations"
+              title="Rules & Regulations"
+              className="min-w-[40px] min-h-[40px] sm:h-9 sm:px-2.5 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4 text-[#c9c4b8]" />
+              <span className="hidden md:inline">Rules</span>
+            </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onPause();
-            }}
-            aria-label="Pause match"
-            title="Pause (Esc / P)"
-            className="w-9 h-9 rounded-md border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
-          >
-            <Pause className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCycleGuide();
+              }}
+              aria-label={`Trajectory guide: ${guideLevel}`}
+              title={`Trajectory guide: ${guideLevel} (G)`}
+              className="hidden sm:flex h-9 px-2.5 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#dd7f56]" />
+              <span className="capitalize">{guideLevel}</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute();
+              }}
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+              title={muted ? 'Unmute (M)' : 'Mute (M)'}
+              className="min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-4 h-4 text-[#939085]" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onPause();
+              }}
+              aria-label="Pause match"
+              title="Pause (Esc / P)"
+              className="min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] text-[#faf9f5] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Pause className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -304,89 +421,71 @@ export function BottomControlDock({
   }
 
   return (
-    <div className="w-full h-[70px] px-4 sm:px-6 flex items-center justify-between gap-4 bg-[#101927]/95 border-t border-[#faf9f5]/10 shrink-0 pointer-events-auto">
-      {/* Left: Interactive Cue Ball Spin / English Control */}
-      <SpinControl spin={spin} disabled={!canControl} onChange={onSpinChange} />
+    <div className="w-full pb-safe bg-[#0f1826]/95 border-t border-[#faf9f5]/10 shrink-0 pointer-events-auto">
+      <div className="h-[68px] sm:h-[70px] px-3 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-4">
+        {/* Left: Interactive Cue Ball Spin / English Control */}
+        <SpinControl spin={spin} disabled={!canControl} onChange={onSpinChange} />
 
-      {/* Center: Power Slider & Primary Strike CTA */}
-      <div className="flex items-center gap-3 sm:gap-4 flex-1 max-w-lg justify-center">
-        <div className="flex flex-col gap-1 flex-1 max-w-[260px]">
-          <div className="flex items-center justify-between text-[11px]">
-            <label htmlFor="shot-power-slider" className="text-[#c9c4b8] font-medium">
-              Cue Power
-            </label>
-            <span className="font-mono-tabular text-[#faf9f5] font-medium">
-              {Math.round(power * 100)}%
+        {/* Center: Tactile iOS Thumb Power Bar + Shoot CTA */}
+        <div className="flex items-center gap-2.5 sm:gap-4 flex-1 max-w-md justify-end sm:justify-center">
+          <TouchPowerTrack power={power} disabled={!canControl} onChange={onPowerChange} />
+
+          <button
+            type="button"
+            disabled={!canControl}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onShoot();
+            }}
+            className="h-11 px-5 rounded-xl bg-[#c96a42] hover:bg-[#dd7f56] active:scale-95 disabled:bg-[#2a3342] disabled:text-[#7f8794] text-[#faf9f5] text-sm font-semibold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+          >
+            Shoot
+          </button>
+        </div>
+
+        {/* Right: Desktop Fine-Tune Aim + Shot Telemetry Readout */}
+        <div className="hidden md:flex items-center gap-3 shrink-0">
+          <div className="flex flex-col items-end leading-tight min-w-[116px]">
+            <span
+              className={`text-xs font-medium whitespace-nowrap ${
+                trajectory && !trajectory.isLegalTarget ? 'text-red-400' : 'text-[#faf9f5]'
+              }`}
+            >
+              {shotSummary}
+            </span>
+            <span className="font-mono-tabular text-[11px] text-[#939085]">
+              Angle {deg.toFixed(1)}°
             </span>
           </div>
-          <input
-            id="shot-power-slider"
-            type="range"
-            min={10}
-            max={100}
-            step={1}
-            disabled={!canControl}
-            value={Math.round(power * 100)}
-            onChange={(e) => onPowerChange(Number(e.target.value) / 100)}
-            className="w-full h-2 rounded-full accent-[#c96a42] bg-[#1e2d44] cursor-pointer disabled:opacity-40"
-          />
-        </div>
 
-        <button
-          type="button"
-          disabled={!canControl}
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onShoot();
-          }}
-          className="px-5 py-2.5 rounded-lg bg-[#c96a42] hover:bg-[#dd7f56] disabled:bg-[#2a3342] disabled:text-[#7f8794] text-[#faf9f5] text-xs sm:text-sm font-semibold tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
-        >
-          Shoot
-        </button>
-      </div>
-
-      {/* Right: Fine-Tune Aim + Shot Telemetry Readout */}
-      <div className="hidden sm:flex items-center gap-3 shrink-0">
-        <div className="flex flex-col items-end leading-tight min-w-[116px]">
-          <span
-            className={`text-xs font-medium whitespace-nowrap ${
-              trajectory && !trajectory.isLegalTarget ? 'text-red-400' : 'text-[#faf9f5]'
-            }`}
-          >
-            {shotSummary}
-          </span>
-          <span className="font-mono-tabular text-[11px] text-[#939085]">
-            Angle {deg.toFixed(1)}°
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            disabled={!canControl}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onAimNudge(-0.008);
-            }}
-            aria-label="Fine aim counter-clockwise"
-            title="Fine aim left (Left Arrow)"
-            className="w-8 h-9 rounded-md border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
-          >
-            −
-          </button>
-          <button
-            type="button"
-            disabled={!canControl}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onAimNudge(0.008);
-            }}
-            aria-label="Fine aim clockwise"
-            title="Fine aim right (Right Arrow)"
-            className="w-8 h-9 rounded-md border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
-          >
-            +
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={!canControl}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onAimNudge(-0.008);
+              }}
+              aria-label="Fine aim counter-clockwise"
+              title="Fine aim left (Left Arrow)"
+              className="w-9 h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              disabled={!canControl}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onAimNudge(0.008);
+              }}
+              aria-label="Fine aim clockwise"
+              title="Fine aim right (Right Arrow)"
+              className="w-9 h-9 rounded-xl border border-[#faf9f5]/12 bg-[#162132] hover:bg-[#1e2d44] disabled:opacity-35 text-[#faf9f5] font-mono-tabular text-xs flex items-center justify-center cursor-pointer"
+            >
+              +
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -103,7 +103,7 @@ export function createRack(): Ball[] {
     [6, 13, 14, 7, 15],
   ];
 
-  const spacing = BALL_RADIUS * 2 + 0.65;
+  const spacing = BALL_RADIUS * 2 + 0.02;
   const rowStepX = spacing * Math.cos(Math.PI / 6);
 
   for (let row = 0; row < rackIds.length; row++) {
@@ -149,7 +149,7 @@ export function clampSpin(spin: SpinInput): SpinInput {
 
 export function powerToSpeed(power: number): number {
   const clamped = Math.max(0.02, Math.min(1, power));
-  return MIN_SHOT_SPEED + Math.pow(clamped, 1.32) * (MAX_SHOT_SPEED - MIN_SHOT_SPEED);
+  return MIN_SHOT_SPEED + Math.pow(clamped, 1.9) * (MAX_SHOT_SPEED - MIN_SHOT_SPEED);
 }
 
 /**
@@ -515,83 +515,200 @@ export function stepPhysics(
       }
     }
 
-    // 4. Elastic Ball-to-Ball collisions (with positional resolution & collision-induced throw)
+    // 4. Exact Per-Cluster Simultaneous Multi-Body Elastic Ball-to-Ball Solver
+    // Resolves touching contact clusters symmetrically without index bias, computing the exact
+    // momentum- and energy-preserving simultaneous multiplier alpha = (1 + e) * (-B / (2A)) per
+    // connected contact component (exact analytical match for both 2-ball and 15-ball rack breaks).
     const minDist = BALL_RADIUS * 2;
-    const minDistSq = minDist * minDist;
+    const contactTol = minDist + 0.16;
+    const contactTolSq = contactTol * contactTol;
+    const solverIterations = substeps >= 6 ? 12 : 3;
+    const nBalls = balls.length;
 
-    for (let i = 0; i < balls.length; i++) {
-      const a = balls[i];
-      if (a.pocketed) continue;
+    const dvx = new Float64Array(nBalls);
+    const dvy = new Float64Array(nBalls);
+    const dwz = new Float64Array(nBalls);
+    const parent = new Int8Array(nBalls);
+    const compA = new Float64Array(nBalls);
+    const compB = new Float64Array(nBalls);
+    const active = new Uint8Array(nBalls);
 
-      for (let j = i + 1; j < balls.length; j++) {
-        const b = balls[j];
-        if (b.pocketed) continue;
+    const findRoot = (x: number): number => {
+      let r = x;
+      while (parent[r] !== r) r = parent[r];
+      let cur = x;
+      while (parent[cur] !== r) {
+        const nxt = parent[cur];
+        parent[cur] = r;
+        cur = nxt;
+      }
+      return r;
+    };
 
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const distSq = dx * dx + dy * dy;
+    const cA: number[] = [];
+    const cB: number[] = [];
+    const cNx: number[] = [];
+    const cNy: number[] = [];
+    const cVn: number[] = [];
 
-        if (distSq < minDistSq && distSq > 1e-8) {
-          const dist = Math.sqrt(distSq);
-          const nx = dx / dist;
-          const ny = dy / dist;
+    for (let iter = 0; iter < solverIterations; iter++) {
+      cA.length = 0;
+      cB.length = 0;
+      cNx.length = 0;
+      cNy.length = 0;
+      cVn.length = 0;
+      active.fill(0);
+      for (let i = 0; i < nBalls; i++) parent[i] = i;
 
-          // Separate overlapping balls equally
-          const overlap = (minDist - dist) * 0.505;
-          a.x -= nx * overlap;
-          a.y -= ny * overlap;
-          b.x += nx * overlap;
-          b.y += ny * overlap;
+      for (let i = 0; i < nBalls; i++) {
+        const a = balls[i];
+        if (a.pocketed) continue;
 
-          // Record first ball hit by cue ball
-          if (shotRecord && shotRecord.firstContactBallId === null) {
-            if (a.id === 0) shotRecord.firstContactBallId = b.id;
-            else if (b.id === 0) shotRecord.firstContactBallId = a.id;
-          }
+        for (let j = i + 1; j < nBalls; j++) {
+          const b = balls[j];
+          if (b.pocketed) continue;
 
-          // Relative velocity along line of centers
-          const rvx = b.vx - a.vx;
-          const rvy = b.vy - a.vy;
-          const velAlongNormal = rvx * nx + rvy * ny;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const distSq = dx * dx + dy * dy;
 
-          if (velAlongNormal < 0) {
-            const impulse = -(1 + BALL_RESTITUTION) * velAlongNormal * 0.5;
-            a.vx -= impulse * nx;
-            a.vy -= impulse * ny;
-            b.vx += impulse * nx;
-            b.vy += impulse * ny;
+          if (distSq < contactTolSq && distSq > 1e-8) {
+            const dist = Math.sqrt(distSq);
+            const nx = dx / dist;
+            const ny = dy / dist;
 
-            // Tangential collision-induced throw (CIT) + spin-induced throw
-            const tx = -ny;
-            const ty = nx;
-            const relTan = rvx * tx + rvy * ty + (a.wz + b.wz) * BALL_RADIUS * 0.5;
-            const maxTanImpulse = impulse * BALL_COLLISION_FRICTION;
-            const tanImpulse = Math.max(-maxTanImpulse, Math.min(maxTanImpulse, -relTan * 0.14));
+            // Separate overlapping spheres cleanly
+            if (dist < minDist) {
+              const overlap = (minDist - dist) * 0.502;
+              a.x -= nx * overlap;
+              a.y -= ny * overlap;
+              b.x += nx * overlap;
+              b.y += ny * overlap;
 
-            a.vx -= tanImpulse * tx;
-            a.vy -= tanImpulse * ty;
-            b.vx += tanImpulse * tx;
-            b.vy += tanImpulse * ty;
-
-            // Transfer small fraction of sidespin (gearing effect)
-            const spinTransfer = (tanImpulse / BALL_RADIUS) * 0.45;
-            a.wz += spinTransfer;
-            b.wz += spinTransfer;
-
-            // Note: wx, wy (follow/draw) remain mostly conserved on cue ball during phenolic impact,
-            // so immediately after collision, sliding friction converts topspin into follow and
-            // backspin into stun/draw!
-
-            if (events && Math.abs(velAlongNormal) > 15) {
-              events.push({
-                type: 'ball_ball',
-                x: (a.x + b.x) * 0.5,
-                y: (a.y + b.y) * 0.5,
-                intensity: Math.min(1, Math.abs(velAlongNormal) / 900),
-                ballA: a.id,
-                ballB: b.id,
-              });
+              if (shotRecord && shotRecord.firstContactBallId === null) {
+                if (a.id === 0) shotRecord.firstContactBallId = b.id;
+                else if (b.id === 0) shotRecord.firstContactBallId = a.id;
+              }
             }
+
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const velAlongNormal = rvx * nx + rvy * ny;
+
+            if (velAlongNormal < -1e-2) {
+              if (shotRecord && shotRecord.firstContactBallId === null) {
+                if (a.id === 0) shotRecord.firstContactBallId = b.id;
+                else if (b.id === 0) shotRecord.firstContactBallId = a.id;
+              }
+              cA.push(i);
+              cB.push(j);
+              cNx.push(nx);
+              cNy.push(ny);
+              cVn.push(velAlongNormal);
+              active[i] = 1;
+              active[j] = 1;
+              const ra = findRoot(i);
+              const rb = findRoot(j);
+              if (ra !== rb) parent[rb] = ra;
+            }
+          }
+        }
+      }
+
+      const nContacts = cA.length;
+      if (nContacts === 0) break;
+
+      dvx.fill(0);
+      dvy.fill(0);
+      dwz.fill(0);
+      compA.fill(0);
+      compB.fill(0);
+
+      // Accumulate raw simultaneous unit normal impulses: j_raw = -vn
+      for (let k = 0; k < nContacts; k++) {
+        const i = cA[k];
+        const j = cB[k];
+        const nx = cNx[k];
+        const ny = cNy[k];
+        const jRaw = -cVn[k];
+        dvx[i] -= jRaw * nx;
+        dvy[i] -= jRaw * ny;
+        dvx[j] += jRaw * nx;
+        dvy[j] += jRaw * ny;
+      }
+
+      // Compute exact energy-preserving elastic multiplier alpha = (1 + e) * (-B / (2A)) per component
+      for (let i = 0; i < nBalls; i++) {
+        if (!active[i]) continue;
+        const r = findRoot(i);
+        const dxv = dvx[i];
+        const dyv = dvy[i];
+        compA[r] += 0.5 * (dxv * dxv + dyv * dyv);
+        compB[r] += balls[i].vx * dxv + balls[i].vy * dyv;
+      }
+
+      // Apply exact normal impulse deltas per component
+      for (let i = 0; i < nBalls; i++) {
+        if (!active[i]) continue;
+        const r = findRoot(i);
+        const A = compA[r];
+        const B = compB[r];
+        if (A > 1e-8 && B < 0) {
+          const alpha = (1 + BALL_RESTITUTION) * (-B / (2 * A));
+          balls[i].vx += alpha * dvx[i];
+          balls[i].vy += alpha * dvy[i];
+        }
+      }
+
+      // Apply tangential collision-induced throw (CIT), spin transfer, and audio events on primary pass
+      if (iter === 0) {
+        dvx.fill(0);
+        dvy.fill(0);
+        for (let k = 0; k < nContacts; k++) {
+          const i = cA[k];
+          const j = cB[k];
+          const a = balls[i];
+          const b = balls[j];
+          const nx = cNx[k];
+          const ny = cNy[k];
+          const tx = -ny;
+          const ty = nx;
+          const r = findRoot(i);
+          const A = compA[r];
+          const B = compB[r];
+          const alpha = A > 1e-8 && B < 0 ? (1 + BALL_RESTITUTION) * (-B / (2 * A)) : 0.5;
+          const effImpulse = -cVn[k] * alpha;
+
+          const relTan =
+            (b.vx - a.vx) * tx + (b.vy - a.vy) * ty + (a.wz + b.wz) * BALL_RADIUS * 0.5;
+          const maxTanImpulse = effImpulse * BALL_COLLISION_FRICTION;
+          const tanImpulse = Math.max(-maxTanImpulse, Math.min(maxTanImpulse, -relTan * 0.14));
+
+          dvx[i] -= tanImpulse * tx;
+          dvy[i] -= tanImpulse * ty;
+          dvx[j] += tanImpulse * tx;
+          dvy[j] += tanImpulse * ty;
+
+          const spinTransfer = (tanImpulse / BALL_RADIUS) * 0.45;
+          dwz[i] += spinTransfer;
+          dwz[j] += spinTransfer;
+
+          if (events && Math.abs(cVn[k]) > 18) {
+            events.push({
+              type: 'ball_ball',
+              x: (a.x + b.x) * 0.5,
+              y: (a.y + b.y) * 0.5,
+              intensity: Math.min(1, Math.abs(cVn[k]) / 1400),
+              ballA: a.id,
+              ballB: b.id,
+            });
+          }
+        }
+        for (let i = 0; i < nBalls; i++) {
+          if (active[i]) {
+            balls[i].vx += dvx[i];
+            balls[i].vy += dvy[i];
+            balls[i].wz += dwz[i];
           }
         }
       }

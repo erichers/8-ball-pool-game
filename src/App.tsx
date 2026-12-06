@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BottomControlDock, TopHud } from './components/HudBar';
+import { RulesDrawer } from './components/RulesDrawer';
 import { GameOverModal, PauseModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { planAICuePlacement, planAIShot } from './game/ai';
-import { HEAD_STRING_X, TABLE_CENTER_Y, TABLE_HEIGHT, TABLE_WIDTH } from './game/constants';
+import { BALL_RADIUS, HEAD_STRING_X, TABLE_CENTER_Y, TABLE_HEIGHT, TABLE_WIDTH } from './game/constants';
 import {
   areBallsMoving,
   cloneBalls,
@@ -14,10 +15,11 @@ import {
   stepPhysics,
   strikeCueBall,
 } from './game/physics';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH, PoolRenderer, RAIL_THICKNESS } from './game/renderer';
+import { PoolRenderer } from './game/renderer';
 import { createInitialMatchState, evaluateShot } from './game/rules';
 import { soundEngine } from './game/sound';
 import { computeTrajectoryPreview } from './game/trajectory';
+import { computeTableTransform, screenToTable, type TableTransform } from './game/viewport';
 import type {
   AIDifficulty,
   AimGuideLevel,
@@ -85,6 +87,9 @@ export default function App() {
   const [clothTheme, setClothTheme] = useState<ClothThemeId>('ulric-navy');
   const [guideLevel, setGuideLevel] = useState<AimGuideLevel>('full');
   const [muted, setMuted] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const rulesOpenRef = useRef(false);
+  rulesOpenRef.current = rulesOpen;
 
   // Discrete HUD snapshots (never updated at 60Hz)
   const [hudMatch, setHudMatch] = useState<MatchState>(() =>
@@ -100,7 +105,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<PoolRenderer | null>(null);
-  const transformRef = useRef({ scale: 1, offsetX: 0, offsetY: 0 });
+  const transformRef = useRef<TableTransform>(computeTableTransform(1200, 700));
 
   // Authoritative high-frequency simulation state
   const simRef = useRef({
@@ -139,6 +144,7 @@ export default function App() {
       fired: false,
     } as AITurnState,
     draggingAim: false,
+    draggingBreakCue: false,
     ballInHandPos: { x: HEAD_STRING_X - 30, y: TABLE_CENTER_Y } as Vec2,
     ballInHandValid: true,
     ambientLightOffset: { x: 0, y: 0 } as Vec2,
@@ -209,6 +215,7 @@ export default function App() {
       s.undoStack = [];
       s.keysHeld.clear();
       s.draggingAim = false;
+      s.draggingBreakCue = false;
       s.trajectoryDirty = true;
       s.needsRender = true;
       recomputeTrajectoryIfNeeded();
@@ -297,20 +304,15 @@ export default function App() {
     });
   }, []);
 
-  // Convert client pointer coordinates to table playing surface (0..1000, 0..500)
+  // Convert client pointer coordinates to table playing surface (0..1000, 0..500),
+  // supporting both landscape (0deg) and portrait (-90deg) orientations
   const clientToTable = useCallback((clientX: number, clientY: number): Vec2 => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: TABLE_WIDTH * 0.5, y: TABLE_HEIGHT * 0.5 };
     const rect = canvas.getBoundingClientRect();
-    const { scale, offsetX, offsetY } = transformRef.current;
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
-    const logicalX = (localX - offsetX) / scale;
-    const logicalY = (localY - offsetY) / scale;
-    return {
-      x: logicalX - RAIL_THICKNESS,
-      y: logicalY - RAIL_THICKNESS,
-    };
+    return screenToTable({ x: localX, y: localY }, transformRef.current);
   }, []);
 
   // Pointer handlers on canvas
@@ -352,9 +354,32 @@ export default function App() {
       }
 
       if (s.match.phase === 'aiming' && !s.match.players[s.match.activePlayer].isAI && !s.strikeAnim.active) {
+        const cue = s.balls.find((b) => b.id === 0);
+        // On break shot, grabbing near the cue ball drags it anywhere behind the kitchen line!
+        if (
+          s.match.isBreakShot &&
+          cue &&
+          !cue.pocketed &&
+          Math.hypot(pt.x - cue.x, pt.y - cue.y) <= BALL_RADIUS * 2.9
+        ) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          s.draggingBreakCue = true;
+          const clamped = findNearestValidCuePos(s.balls, pt.x, pt.y, true);
+          cue.x = clamped.x;
+          cue.y = clamped.y;
+          const apex = s.balls.find((b) => b.id === 1 && !b.pocketed);
+          if (apex) {
+            s.aimAngle = Math.atan2(apex.y - cue.y, apex.x - cue.x);
+          }
+          s.trajectoryDirty = true;
+          s.needsRender = true;
+          recomputeTrajectoryIfNeeded();
+          syncHudNow();
+          return;
+        }
+
         e.currentTarget.setPointerCapture(e.pointerId);
         s.draggingAim = true;
-        const cue = s.balls.find((b) => b.id === 0);
         if (cue && !cue.pocketed) {
           s.aimAngle = Math.atan2(pt.y - cue.y, pt.x - cue.x);
           s.trajectoryDirty = true;
@@ -396,6 +421,22 @@ export default function App() {
         return;
       }
 
+      if (s.draggingBreakCue && s.match.isBreakShot && s.match.phase === 'aiming') {
+        const cue = s.balls.find((b) => b.id === 0);
+        if (cue && !cue.pocketed) {
+          const clamped = findNearestValidCuePos(s.balls, pt.x, pt.y, true);
+          cue.x = clamped.x;
+          cue.y = clamped.y;
+          const apex = s.balls.find((b) => b.id === 1 && !b.pocketed);
+          if (apex) {
+            s.aimAngle = Math.atan2(apex.y - cue.y, apex.x - cue.x);
+          }
+          s.trajectoryDirty = true;
+          s.needsRender = true;
+        }
+        return;
+      }
+
       if (s.draggingAim && s.match.phase === 'aiming' && !s.strikeAnim.active) {
         const cue = s.balls.find((b) => b.id === 0);
         if (cue && !cue.pocketed) {
@@ -418,6 +459,19 @@ export default function App() {
   const handleCanvasPointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       const s = simRef.current;
+      if (s.draggingBreakCue) {
+        s.draggingBreakCue = false;
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        s.trajectoryDirty = true;
+        s.needsRender = true;
+        recomputeTrajectoryIfNeeded();
+        syncHudNow();
+        return;
+      }
       if (s.draggingAim) {
         s.draggingAim = false;
         try {
@@ -444,6 +498,12 @@ export default function App() {
           e.preventDefault();
           startMatch();
         }
+        return;
+      }
+
+      if (e.key === 'Escape' && rulesOpenRef.current) {
+        e.preventDefault();
+        setRulesOpen(false);
         return;
       }
 
@@ -502,6 +562,7 @@ export default function App() {
     const onClearHeld = () => {
       simRef.current.keysHeld.clear();
       simRef.current.draggingAim = false;
+      simRef.current.draggingBreakCue = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -869,6 +930,13 @@ export default function App() {
             ballInHandBehindLine: s.match.ballInHandBehindLine,
             ballInHandPos: s.ballInHandPos,
             ballInHandValid: s.ballInHandValid,
+            canRepositionBreakCue:
+              s.screenState === 'playing' &&
+              s.match.isBreakShot &&
+              s.match.phase === 'aiming' &&
+              !s.match.players[s.match.activePlayer].isAI &&
+              !s.strikeAnim.active,
+            isDraggingBreakCue: s.draggingBreakCue,
             ambientLightOffset: s.screenState === 'title' ? s.ambientLightOffset : undefined,
             shakeX,
             shakeY,
@@ -890,12 +958,8 @@ export default function App() {
     };
   }, [recomputeTrajectoryIfNeeded, syncHudNow, triggerShoot]);
 
-  // Ensure logical table constants are referenced cleanly
-  void LOGICAL_WIDTH;
-  void LOGICAL_HEIGHT;
-
   return (
-    <div className="w-screen h-screen flex flex-col bg-[#0b1524] overflow-hidden select-none">
+    <div className="w-screen h-[100dvh] flex flex-col bg-[#0b1524] overflow-hidden select-none">
       {/* Top Perimeter HUD (visible only during active play / pause / gameover) */}
       {screenState !== 'title' && (
         <TopHud
@@ -906,6 +970,7 @@ export default function App() {
           canUndo={undoCount > 0}
           onCycleGuide={handleCycleGuide}
           onToggleMute={handleToggleMute}
+          onOpenRules={() => setRulesOpen(true)}
           onUndo={handleUndo}
           onRerack={() => resetRack('solo', selectedDifficulty, true)}
           onPause={() => setScreenState((st) => (st === 'paused' ? 'playing' : 'paused'))}
@@ -986,6 +1051,10 @@ export default function App() {
           guideLevel={guideLevel}
           onClothChange={setClothTheme}
           onGuideChange={setGuideLevel}
+          onOpenRules={() => {
+            setScreenState('playing');
+            setRulesOpen(true);
+          }}
           onResume={() => setScreenState('playing')}
           onRestart={() => resetRack(selectedMode, selectedDifficulty, true)}
           onReturnToTitle={() => setScreenState('title')}
@@ -1000,6 +1069,9 @@ export default function App() {
           onReturnToTitle={() => setScreenState('title')}
         />
       )}
+
+      {/* Compact Rules & Regulations Drawer */}
+      {rulesOpen && <RulesDrawer onClose={() => setRulesOpen(false)} />}
     </div>
   );
 }

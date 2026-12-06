@@ -11,6 +11,7 @@ import {
 import { computeTrajectoryPreview } from './trajectory';
 import { createInitialMatchState, evaluateShot, isLegalFirstHit } from './rules';
 import { planAIShot } from './ai';
+import { computeTableTransform, screenToTable, tableToScreen } from './viewport';
 import type { Ball } from './types';
 
 function makeBall(id: number, x: number, y: number): Ball {
@@ -196,11 +197,58 @@ test('AI planner finds and pockets an open legal shot', () => {
   assert.ok(TABLE_WIDTH === 1000);
 });
 
-test('full-power 8-ball break scatters rack and settles within 7 seconds', () => {
+test('full-power 8-ball break scatters rack explosively across table and settles cleanly', () => {
+  const initial = createRack();
   const balls = createRack();
-  strikeCueBall(balls, 0.008, 0.88, { x: 0, y: 0.15 });
-  const rec = runUntilRest(balls, 7);
-  assert.equal(areBallsMoving(balls), false, 'Expected all balls to come to rest within 7s');
-  assert.ok(rec.totalRailContacts >= 4, `Expected legal break rail contacts >= 4, got ${rec.totalRailContacts}`);
+  strikeCueBall(balls, 0.004, 0.90, { x: 0, y: 0.12 });
+  const rec = runUntilRest(balls, 9);
+
+  assert.equal(areBallsMoving(balls), false, 'Expected all balls to come to rest within 9s');
+  assert.ok(rec.totalRailContacts >= 6, `Expected explosive break rail contacts >= 6, got ${rec.totalRailContacts}`);
+
+  let movedBalls = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 1; i < balls.length; i++) {
+    const b = balls[i];
+    const orig = initial[i];
+    if (b.pocketed || Math.hypot(b.x - orig.x, b.y - orig.y) > BALL_RADIUS * 4) {
+      movedBalls++;
+    }
+    if (!b.pocketed) {
+      minX = Math.min(minX, b.x);
+      maxX = Math.max(maxX, b.x);
+      minY = Math.min(minY, b.y);
+      maxY = Math.max(maxY, b.y);
+    }
+  }
+  assert.ok(movedBalls >= 11, `Expected at least 11 object balls to scatter widely, got ${movedBalls}`);
+  assert.ok(maxX - minX > 360, `Expected wide horizontal rack spread (>360px), got ${maxX - minX}`);
+  assert.ok(maxY - minY > 240, `Expected wide vertical rack spread (>240px), got ${maxY - minY}`);
 });
+
+test('portrait mobile viewport rotates table vertically to fill frame and round-trips touch coordinates accurately', () => {
+  // iPhone portrait stage: 390 x 720
+  const portrait = computeTableTransform(390, 720);
+  assert.equal(portrait.isPortrait, true);
+  assert.ok(portrait.drawWidth / 390 > 0.94, `Expected portrait width fill >94%, got ${portrait.drawWidth / 390}`);
+  assert.ok(portrait.drawHeight / 720 > 0.92, `Expected portrait height fill >92%, got ${portrait.drawHeight / 720}`);
+
+  // Cue ball (x=226) must project lower on screen than rack apex (x=750)
+  const cueScreen = tableToScreen({ x: 226, y: 250 }, portrait);
+  const rackScreen = tableToScreen({ x: 750, y: 250 }, portrait);
+  assert.ok(cueScreen.y > rackScreen.y + 200, 'Expected cue at bottom and rack at top in portrait');
+
+  // Round-trip inverse check for portrait and landscape
+  for (const tf of [portrait, computeTableTransform(1440, 770)]) {
+    const sample = { x: 185, y: 390 };
+    const scr = tableToScreen(sample, tf);
+    const back = screenToTable(scr, tf);
+    assert.ok(Math.abs(back.x - sample.x) < 1e-6);
+    assert.ok(Math.abs(back.y - sample.y) < 1e-6);
+  }
+});
+
 

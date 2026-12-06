@@ -12,23 +12,23 @@ export const TABLE_CENTER_Y = TABLE_HEIGHT * 0.5;
 
 /** Physics constants calibrated to authentic 9-ft (2.54m = 1000px => 394 px/m) worsted cloth */
 export const GRAVITY = 3860; // 9.81 m/s^2 * 394 px/m
-export const MU_SLIDE = 0.15; // kinetic sliding friction (worsted Simonis cloth)
-export const MU_ROLL = 0.024; // rolling resistance (~92 px/s^2 => medium shot rolls ~1 table length)
-export const MU_SPIN_Z = 0.048; // vertical spin (sidespin) decay
-export const BALL_RESTITUTION = 0.945; // phenolic resin ball-ball elasticity
-export const RAIL_RESTITUTION = 0.81; // vulcanized rubber cushion restitution
-export const JAW_RESTITUTION = 0.74; // pocket facing jaw restitution
-export const BALL_COLLISION_FRICTION = 0.055; // collision-induced throw (CIT) & spin transfer
+export const MU_SLIDE = 0.17; // kinetic sliding friction (worsted Simonis cloth)
+export const MU_ROLL = 0.025; // rolling resistance (~96 px/s^2 => authentic 9-ft roll distance)
+export const MU_SPIN_Z = 0.052; // vertical spin (sidespin) decay
+export const BALL_RESTITUTION = 0.965; // phenolic resin ball-ball elasticity (crisp shockwave transfer)
+export const RAIL_RESTITUTION = 0.82; // vulcanized rubber cushion restitution
+export const JAW_RESTITUTION = 0.75; // pocket facing jaw restitution
+export const BALL_COLLISION_FRICTION = 0.05; // collision-induced throw (CIT) & spin transfer
 export const RAIL_SPIN_FACTOR = 0.30; // how strongly sidespin alters rail rebound angle
-export const SWERVE_FACTOR = 0.015; // subtle cue-elevation swerve when sliding with sidespin
+export const SWERVE_FACTOR = 0.014; // subtle cue-elevation swerve when sliding with sidespin
 export const SQUIRT_MAX_RAD = 0.015; // subtle cue deflection with extreme side English (~0.85 deg)
 
 export const MIN_SHOT_SPEED = 140;
-export const MAX_SHOT_SPEED = 1650;
+export const MAX_SHOT_SPEED = 2750; // ~7.0 m/s (~16 mph) authentic tournament 8-ball break speed
 export const MAX_SPIN_RADIUS = 0.84; // prevent miscue at extreme edge of cue ball
-export const STOP_VEL_EPS = 6.5;
-export const STOP_SPIN_EPS = 0.45;
-export const PHYSICS_SUBSTEPS = 8;
+export const STOP_VEL_EPS = 7.5;
+export const STOP_SPIN_EPS = 0.5;
+export const PHYSICS_SUBSTEPS = 10;
 
 /** Pocket openings & geometry */
 const CORNER_MOUTH = 35;

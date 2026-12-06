@@ -20,7 +20,6 @@ export function describeSpin(spin: SpinInput): string {
 
 export function SpinControl({ spin, disabled = false, onChange }: SpinControlProps) {
   const [expanded, setExpanded] = useState(false);
-  const padRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
 
   const updateFromClient = (clientX: number, clientY: number, el: HTMLElement) => {
@@ -57,20 +56,76 @@ export function SpinControl({ spin, disabled = false, onChange }: SpinControlPro
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (draggingRef.current) {
       draggingRef.current = false;
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if already released
+      }
     }
   };
 
   const hasSpin = Math.abs(spin.x) > 0.05 || Math.abs(spin.y) > 0.05;
   const label = describeSpin(spin);
 
-  const renderBallFace = (sizePx: number) => {
+  const renderBallVisual = (sizePx: number, interactive: boolean) => {
     const dotLeft = 50 + spin.x * 46;
     const dotTop = 50 - spin.y * 46;
 
+    const inner = (
+      <>
+        <div
+          className="absolute inset-0 rounded-full"
+          style={{
+            background:
+              'radial-gradient(circle at 34% 30%, #ffffff 0%, #f3efe4 52%, #c9c1b0 100%)',
+          }}
+        />
+        <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
+          <circle
+            cx="50"
+            cy="50"
+            r="41"
+            fill="none"
+            stroke="rgba(25,25,23,0.16)"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
+          <line x1="16" y1="50" x2="84" y2="50" stroke="rgba(25,25,23,0.18)" strokeWidth="1" />
+          <line x1="50" y1="16" x2="50" y2="84" stroke="rgba(25,25,23,0.18)" strokeWidth="1" />
+          {hasSpin && (
+            <line
+              x1="50"
+              y1="50"
+              x2={dotLeft}
+              y2={dotTop}
+              stroke="#c96a42"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
+          )}
+        </svg>
+        <div
+          className={`absolute rounded-full bg-[#c96a42] border border-[#faf9f5] shadow-sm pointer-events-none ${
+            sizePx > 80 ? 'w-3.5 h-3.5 -ml-[7px] -mt-[7px]' : 'w-2.5 h-2.5 -ml-[5px] -mt-[5px]'
+          }`}
+          style={{ left: `${dotLeft}%`, top: `${dotTop}%` }}
+        />
+      </>
+    );
+
+    if (!interactive) {
+      return (
+        <div
+          style={{ width: sizePx, height: sizePx }}
+          className="relative rounded-full shrink-0 border border-[#faf9f5]/25 select-none pointer-events-none"
+        >
+          {inner}
+        </div>
+      );
+    }
+
     return (
       <div
-        ref={sizePx > 60 ? padRef : undefined}
         role="slider"
         aria-label="Cue ball spin contact point"
         aria-valuetext={label}
@@ -98,144 +153,146 @@ export function SpinControl({ spin, disabled = false, onChange }: SpinControlPro
           }
         }}
         style={{ width: sizePx, height: sizePx }}
-        className={`relative rounded-full shrink-0 border border-[#faf9f5]/25 select-none ${
+        className={`relative rounded-full shrink-0 border border-[#faf9f5]/25 select-none touch-none ${
           disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-crosshair'
         }`}
       >
-        {/* Ivory sphere gradient */}
-        <div
-          className="absolute inset-0 rounded-full"
-          style={{
-            background:
-              'radial-gradient(circle at 34% 30%, #ffffff 0%, #f3efe4 52%, #c9c1b0 100%)',
-          }}
-        />
-        {/* Safe English inner guide ring */}
-        <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
-          <circle
-            cx="50"
-            cy="50"
-            r="41"
-            fill="none"
-            stroke="rgba(25,25,23,0.16)"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
-          <line x1="16" y1="50" x2="84" y2="50" stroke="rgba(25,25,23,0.18)" strokeWidth="1" />
-          <line x1="50" y1="16" x2="50" y2="84" stroke="rgba(25,25,23,0.18)" strokeWidth="1" />
-          {/* Vector arrow from center to strike point */}
-          {hasSpin && (
-            <line
-              x1="50"
-              y1="50"
-              x2={dotLeft}
-              y2={dotTop}
-              stroke="#c96a42"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-          )}
-        </svg>
-        {/* Tip contact reticle dot */}
-        <div
-          className="absolute w-2.5 h-2.5 -ml-1.25 -mt-1.25 rounded-full bg-[#c96a42] border border-[#faf9f5] shadow-sm pointer-events-none"
-          style={{ left: `${dotLeft}%`, top: `${dotTop}%` }}
-        />
+        {inner}
       </div>
     );
   };
 
   return (
-    <div className="relative flex items-center gap-3 shrink-0">
-      {/* Compact inline draggable cue ball */}
-      {renderBallFace(46)}
+    <div className="relative flex items-center gap-2.5 shrink-0">
+      {/* Mobile: 44x44+ tap button opening native iOS bottom sheet; Desktop: direct drag ball + label */}
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          setExpanded(true);
+        }}
+        aria-label={`Adjust cue spin (${label})`}
+        className="sm:hidden flex items-center gap-2 min-h-[44px] pr-1 rounded-xl active:scale-95 transition-transform disabled:opacity-45 cursor-pointer"
+      >
+        {renderBallVisual(42, false)}
+        <div className="flex flex-col items-start leading-tight">
+          <span className="text-[11px] font-semibold text-[#faf9f5] whitespace-nowrap">
+            {label}
+          </span>
+          <span className="font-mono-tabular text-[10px] text-[#939085]">Spin</span>
+        </div>
+      </button>
 
-      <div className="flex flex-col min-w-[92px]">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setExpanded((v) => !v);
-            }}
-            aria-expanded={expanded}
-            className="text-left text-xs font-semibold text-[#faf9f5] hover:text-[#dd7f56] transition-colors whitespace-nowrap"
-          >
-            Spin · {label}
-          </button>
-          {hasSpin && (
+      {/* Desktop inline direct-drag cue ball */}
+      <div className="hidden sm:flex items-center gap-3">
+        {renderBallVisual(46, true)}
+        <div className="flex flex-col min-w-[92px]">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={disabled}
               onClick={(e) => {
                 e.currentTarget.blur();
-                onChange({ x: 0, y: 0 });
+                setExpanded((v) => !v);
               }}
-              aria-label="Reset spin to center"
-              title="Reset spin to center"
-              className="p-0.5 text-[#c9c4b8] hover:text-[#faf9f5] transition-colors"
+              aria-expanded={expanded}
+              className="text-left text-xs font-semibold text-[#faf9f5] hover:text-[#dd7f56] transition-colors whitespace-nowrap cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              Spin · {label}
             </button>
-          )}
-        </div>
-        <span className="font-mono-tabular text-[11px] text-[#939085] whitespace-nowrap">
-          X {spin.x >= 0 ? '+' : ''}
-          {Math.round(spin.x * 100)} · Y {spin.y >= 0 ? '+' : ''}
-          {Math.round(spin.y * 100)}
-        </span>
-      </div>
-
-      {/* Precision Spin Popover (opens above bottom dock on click) */}
-      {expanded && !disabled && (
-        <div
-          className="absolute bottom-full left-0 mb-3 p-4 rounded-xl bg-[#16191f] border border-[#faf9f5]/15 shadow-2xl z-30 flex flex-col items-center gap-3 w-56"
-          role="dialog"
-          aria-label="Precision cue ball spin"
-        >
-          <div className="w-full flex items-center justify-between text-xs">
-            <span className="font-medium text-[#faf9f5]">Cue Tip English</span>
-            <button
-              type="button"
-              onClick={() => setExpanded(false)}
-              className="text-[#c9c4b8] hover:text-[#faf9f5] text-xs"
-            >
-              Done
-            </button>
-          </div>
-
-          <div className="relative flex flex-col items-center gap-1.5">
-            <span className="text-[11px] text-[#939085]">Follow (Top)</span>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-[#939085] w-7 text-right">L</span>
-              {renderBallFace(116)}
-              <span className="text-[11px] text-[#939085] w-7 text-left">R</span>
-            </div>
-            <span className="text-[11px] text-[#939085]">Draw (Back)</span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5 w-full pt-1 border-t border-[#faf9f5]/10">
-            {[
-              { label: 'Follow', x: 0, y: 0.72 },
-              { label: 'Center', x: 0, y: 0 },
-              { label: 'Draw', x: 0, y: -0.72 },
-              { label: 'Left', x: -0.68, y: 0 },
-              { label: 'Stun', x: 0, y: -0.22 },
-              { label: 'Right', x: 0.68, y: 0 },
-            ].map((preset) => (
+            {hasSpin && (
               <button
-                key={preset.label}
                 type="button"
+                disabled={disabled}
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  onChange({ x: preset.x, y: preset.y });
+                  onChange({ x: 0, y: 0 });
                 }}
-                className="px-2 py-1.5 text-[11px] font-medium rounded-md bg-[#22262f] hover:bg-[#2d323e] text-[#faf9f5] transition-colors whitespace-nowrap"
+                aria-label="Reset spin to center"
+                title="Reset spin to center"
+                className="p-0.5 text-[#c9c4b8] hover:text-[#faf9f5] transition-colors cursor-pointer"
               >
-                {preset.label}
+                <RotateCcw className="w-3.5 h-3.5" />
               </button>
-            ))}
+            )}
+          </div>
+          <span className="font-mono-tabular text-[11px] text-[#939085] whitespace-nowrap">
+            X {spin.x >= 0 ? '+' : ''}
+            {Math.round(spin.x * 100)} · Y {spin.y >= 0 ? '+' : ''}
+            {Math.round(spin.y * 100)}
+          </span>
+        </div>
+      </div>
+
+      {/* Precision Spin Bottom Sheet (mobile iOS sheet) / Popover (desktop) */}
+      {expanded && !disabled && (
+        <div
+          className="fixed inset-0 z-40 flex items-end sm:items-center justify-center sm:p-6"
+          style={{ backgroundColor: 'rgba(6, 12, 22, 0.72)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cue tip spin English"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExpanded(false);
+          }}
+        >
+          <div className="w-full sm:max-w-xs rounded-t-3xl sm:rounded-2xl bg-[#131c2b] border-t sm:border border-[#faf9f5]/15 px-5 pt-3 pb-5 pb-safe shadow-2xl flex flex-col items-center gap-4">
+            {/* iOS drag handle */}
+            <div className="sm:hidden w-10 h-1 rounded-full bg-[#faf9f5]/25" />
+
+            <div className="w-full flex items-center justify-between">
+              <div>
+                <h3 className="font-editorial text-lg font-medium text-[#faf9f5]">
+                  Cue Tip English
+                </h3>
+                <span className="font-mono-tabular text-[11px] text-[#939085]">
+                  {label} · X {spin.x >= 0 ? '+' : ''}
+                  {Math.round(spin.x * 100)} · Y {spin.y >= 0 ? '+' : ''}
+                  {Math.round(spin.y * 100)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpanded(false)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#1c293d] text-xs font-semibold text-[#faf9f5] cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-2 py-1">
+              <span className="text-[11px] font-medium text-[#c9c4b8]">Follow (Top)</span>
+              <div className="flex items-center gap-3">
+                <span className="text-[11px] font-medium text-[#c9c4b8] w-8 text-right">Left</span>
+                {renderBallVisual(148, true)}
+                <span className="text-[11px] font-medium text-[#c9c4b8] w-8 text-left">Right</span>
+              </div>
+              <span className="text-[11px] font-medium text-[#c9c4b8]">Draw (Back)</span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 w-full pt-2 border-t border-[#faf9f5]/10">
+              {[
+                { label: 'Follow', x: 0, y: 0.72 },
+                { label: 'Center', x: 0, y: 0 },
+                { label: 'Draw', x: 0, y: -0.72 },
+                { label: 'Left', x: -0.68, y: 0 },
+                { label: 'Stun', x: 0, y: -0.22 },
+                { label: 'Right', x: 0.68, y: 0 },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onChange({ x: preset.x, y: preset.y });
+                  }}
+                  className="min-h-[44px] px-2 text-xs font-medium rounded-xl bg-[#1b273a] hover:bg-[#25354f] active:scale-95 text-[#faf9f5] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

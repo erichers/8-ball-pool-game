@@ -18,10 +18,15 @@ import type {
   TrajectoryPreview,
   Vec2,
 } from './types';
+import {
+  computeTableTransform,
+  LOGICAL_HEIGHT,
+  LOGICAL_WIDTH,
+  RAIL_THICKNESS,
+  type TableTransform,
+} from './viewport';
 
-export const RAIL_THICKNESS = 62;
-export const LOGICAL_WIDTH = TABLE_WIDTH + RAIL_THICKNESS * 2;
-export const LOGICAL_HEIGHT = TABLE_HEIGHT + RAIL_THICKNESS * 2;
+export { LOGICAL_HEIGHT, LOGICAL_WIDTH, RAIL_THICKNESS };
 
 interface Particle {
   active: boolean;
@@ -54,6 +59,9 @@ export interface RenderState {
   ballInHandBehindLine: boolean;
   ballInHandPos: Vec2 | null;
   ballInHandValid: boolean;
+  /** True during break shot before striking so player knows cue can drag anywhere behind kitchen */
+  canRepositionBreakCue?: boolean;
+  isDraggingBreakCue?: boolean;
   /** Subtle title-screen cursor shimmer */
   ambientLightOffset?: Vec2;
   /** Micro camera trauma shake on hard breaks */
@@ -366,31 +374,6 @@ export class PoolRenderer {
       drawDiamond(R + TABLE_WIDTH + (R - railMidOffset), R + TABLE_HEIGHT * frac);
     }
 
-    // 7. Signature Ulric copper baton nameplate recessed into bottom-right / head rail
-    ctx.save();
-    ctx.translate(R + TABLE_WIDTH * 0.5, R + TABLE_HEIGHT + R * 0.56);
-    this.roundedRect(ctx, -46, -11, 92, 22, 4);
-    ctx.fillStyle = '#181512';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(201, 106, 66, 0.5)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    // Tilted copper baton icon
-    ctx.save();
-    ctx.translate(-26, 0);
-    ctx.rotate(-0.34);
-    this.roundedRect(ctx, -7, -2.1, 14, 4.2, 2.1);
-    ctx.fillStyle = theme.inlayAccent;
-    ctx.fill();
-    ctx.restore();
-    // Editorial serif wordmark
-    ctx.fillStyle = '#e5dfd3';
-    ctx.font = '600 12px "Fraunces", Georgia, serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('Ulric', -13, 0.5);
-    ctx.restore();
-
     // Subtle outer border depth baked cleanly into static table cache (zero per-frame shadowBlur cost)
     ctx.save();
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.58)';
@@ -409,26 +392,22 @@ export class PoolRenderer {
     canvasWidth: number,
     canvasHeight: number,
     state: RenderState
-  ): { scale: number; offsetX: number; offsetY: number } {
+  ): TableTransform {
     ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
-    const padX = 16;
-    const padY = 12;
-    const availW = Math.max(100, canvasWidth - padX * 2);
-    const availH = Math.max(100, canvasHeight - padY * 2);
-    const scale = Math.min(availW / LOGICAL_WIDTH, availH / LOGICAL_HEIGHT);
-
-    const drawW = LOGICAL_WIDTH * scale;
-    const drawH = LOGICAL_HEIGHT * scale;
-    const offsetX = (canvasWidth - drawW) * 0.5 + (state.shakeX ?? 0);
-    const offsetY = (canvasHeight - drawH) * 0.5 + (state.shakeY ?? 0);
+    const transform = computeTableTransform(canvasWidth, canvasHeight);
+    const { isPortrait, scale, centerX, centerY } = transform;
 
     ctx.save();
-    ctx.translate(offsetX, offsetY);
+    ctx.translate(centerX + (state.shakeX ?? 0), centerY + (state.shakeY ?? 0));
+    if (isPortrait) {
+      ctx.rotate(-Math.PI / 2);
+    }
     ctx.scale(scale, scale);
+    ctx.translate(-LOGICAL_WIDTH * 0.5, -LOGICAL_HEIGHT * 0.5);
 
     // Lightweight layered floor shadow (no expensive blur filter)
-    ctx.fillStyle = 'rgba(2, 6, 12, 0.32)';
+    ctx.fillStyle = 'rgba(2, 6, 12, 0.34)';
     this.roundedRect(ctx, -4, 10, LOGICAL_WIDTH + 8, LOGICAL_HEIGHT + 8, 34);
     ctx.fill();
     ctx.fillStyle = 'rgba(2, 6, 12, 0.22)';
@@ -438,6 +417,34 @@ export class PoolRenderer {
     // Blit cached high-craft table
     const tableBitmap = this.ensureTableCache(state.clothTheme);
     ctx.drawImage(tableBitmap, 0, 0);
+
+    // Stamp single upright Ulric copper nameplate on whichever rail sits at the bottom edge
+    ctx.save();
+    if (isPortrait) {
+      ctx.translate(RAIL_THICKNESS * 0.44, RAIL_THICKNESS + TABLE_HEIGHT * 0.5);
+      ctx.rotate(Math.PI / 2);
+    } else {
+      ctx.translate(RAIL_THICKNESS + TABLE_WIDTH * 0.5, RAIL_THICKNESS + TABLE_HEIGHT + RAIL_THICKNESS * 0.56);
+    }
+    this.roundedRect(ctx, -45, -10.5, 90, 21, 4);
+    ctx.fillStyle = '#181512';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(201, 106, 66, 0.52)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(-25, 0);
+    ctx.rotate(-0.34);
+    this.roundedRect(ctx, -6.8, -2, 13.6, 4, 2);
+    ctx.fillStyle = CLOTH_THEMES[state.clothTheme].inlayAccent;
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#e5dfd3';
+    ctx.font = '600 11.5px "Fraunces", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Ulric', -12, 0.5);
+    ctx.restore();
 
     // Translate into playing surface coordinates (0..1000, 0..500)
     ctx.save();
@@ -459,6 +466,26 @@ export class PoolRenderer {
       ctx.restore();
     }
 
+    // Break-shot kitchen zone cue: subtly highlights legal behind-the-line break area
+    if (state.canRepositionBreakCue && !state.ballInHand) {
+      ctx.save();
+      ctx.fillStyle = state.isDraggingBreakCue
+        ? 'rgba(201, 106, 66, 0.11)'
+        : 'rgba(250, 249, 245, 0.032)';
+      ctx.fillRect(0, 0, HEAD_STRING_X, TABLE_HEIGHT);
+      ctx.strokeStyle = state.isDraggingBreakCue
+        ? 'rgba(221, 127, 86, 0.72)'
+        : 'rgba(221, 127, 86, 0.36)';
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(HEAD_STRING_X, 3);
+      ctx.lineTo(HEAD_STRING_X, TABLE_HEIGHT - 3);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     // Ball-in-hand kitchen zone highlight when active
     if (state.ballInHand) {
       this.drawBallInHandGuide(ctx, state);
@@ -472,17 +499,32 @@ export class PoolRenderer {
     // Render balls (pocketed animating first, then active balls)
     for (const b of state.balls) {
       if (b.pocketed && b.pocketAnim < 1) {
-        this.drawBall(ctx, b, 1 - b.pocketAnim * 0.55, 1 - b.pocketAnim);
+        this.drawBall(ctx, b, 1 - b.pocketAnim * 0.55, 1 - b.pocketAnim, isPortrait);
       }
     }
     for (const b of state.balls) {
       if (!b.pocketed) {
-        this.drawBall(ctx, b, 1, 1);
+        this.drawBall(ctx, b, 1, 1, isPortrait);
       }
     }
 
-    // Spin vector arrows around cue ball when aiming with spin
+    // Subtle drag-anywhere ring around cue ball on break shot
     const cue = state.balls.find((b) => b.id === 0);
+    if (cue && !cue.pocketed && state.canRepositionBreakCue && !state.ballInHand) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cue.x, cue.y, BALL_RADIUS + (state.isDraggingBreakCue ? 9 : 6.5), 0, Math.PI * 2);
+      ctx.strokeStyle = state.isDraggingBreakCue
+        ? 'rgba(221, 127, 86, 0.92)'
+        : 'rgba(221, 127, 86, 0.52)';
+      ctx.lineWidth = state.isDraggingBreakCue ? 2 : 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Spin vector arrows around cue ball when aiming with spin
     if (
       cue &&
       !cue.pocketed &&
@@ -497,7 +539,7 @@ export class PoolRenderer {
     this.drawParticles(ctx);
 
     // Custom Ulric Cue Stick (rendered above balls)
-    if (state.showCue && cue && !cue.pocketed && !state.ballInHand) {
+    if (state.showCue && cue && !cue.pocketed && !state.ballInHand && !state.isDraggingBreakCue) {
       this.drawCueStick(
         ctx,
         cue,
@@ -509,7 +551,7 @@ export class PoolRenderer {
     ctx.restore();
     ctx.restore();
 
-    return { scale, offsetX, offsetY };
+    return transform;
   }
 
   private drawBallInHandGuide(ctx: CanvasRenderingContext2D, state: RenderState): void {
@@ -771,7 +813,8 @@ export class PoolRenderer {
     ctx: CanvasRenderingContext2D,
     ball: Ball,
     scale: number,
-    alpha: number
+    alpha: number,
+    isPortrait: boolean = false
   ): void {
     const spec = BALL_VISUALS[ball.id];
     const r = BALL_RADIUS * scale;
@@ -782,8 +825,8 @@ export class PoolRenderer {
     ctx.globalAlpha = alpha;
 
     // 1. Soft directional overhead shadow + contact ambient shadow
-    const shadowOffX = (x - TABLE_WIDTH * 0.5) * 0.012 + 2.2;
-    const shadowOffY = (y - TABLE_HEIGHT * 0.5) * 0.015 + 3.4;
+    const shadowOffX = (x - TABLE_WIDTH * 0.5) * 0.012 + (isPortrait ? -3.2 : 2.2);
+    const shadowOffY = (y - TABLE_HEIGHT * 0.5) * 0.015 + (isPortrait ? 2.2 : 3.4);
     ctx.beginPath();
     ctx.ellipse(x + shadowOffX, y + shadowOffY, r * 1.03, r * 0.97, 0, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(3, 8, 16, 0.45)';
@@ -880,6 +923,9 @@ export class PoolRenderer {
           ctx.fill();
 
           if (rz > 0.34) {
+            if (isPortrait) {
+              ctx.rotate(Math.PI / 2);
+            }
             ctx.fillStyle = '#141416';
             ctx.font = `700 ${Math.round(r * 0.58)}px "Plus Jakarta Sans", sans-serif`;
             ctx.textAlign = 'center';
